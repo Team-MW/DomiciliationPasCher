@@ -157,3 +157,43 @@ describe('deleteClient : tout ce qui concerne le client, base et compte de conne
         expect(report).toMatchObject({ clerkAccountsDeleted: 2, errors: [] });
     });
 });
+
+describe('Suppression d’un client : abonnement Stripe annulé d’abord (23/11/2026)', () => {
+    const client = { id: 'cl_7', email: 'pub@test.fr', clerkId: '', extra_info: JSON.stringify({ stripe_customer_id: 'cus_linked' }) };
+    const makeStripe = ({ failCancel = false } = {}) => {
+        const canceled = [];
+        return {
+            canceled,
+            customers: { list: vi.fn(async () => ({ data: [{ id: 'cus_by_email' }] })) },
+            subscriptions: {
+                list: vi.fn(async ({ customer }) => ({ data: customer === 'cus_linked'
+                    ? [{ id: 'sub_active', status: 'active' }, { id: 'sub_old', status: 'canceled' }]
+                    : [{ id: 'sub_past_due', status: 'past_due' }] })),
+                cancel: vi.fn(async (id) => { if (failCancel) throw new Error('Stripe down'); canceled.push(id); return { id }; }),
+            },
+        };
+    };
+
+    it('annule les abonnements de la fiche reliée ET des fiches Stripe portant l’email, puis efface', async () => {
+        const { conn, calls } = makeConn(client);
+        const stripe = makeStripe();
+        const report = await createDataService({ conn, getStripe: () => stripe }).deleteClient('cl_7');
+        expect(stripe.canceled.sort()).toEqual(['sub_active', 'sub_past_due']);
+        expect(report.stripeSubscriptionsCanceled.sort()).toEqual(['sub_active', 'sub_past_due']);
+        expect(stripe.customers.list).toHaveBeenCalledWith({ email: 'pub@test.fr', limit: 100 });
+        expect(findDelete(calls, 'clients').length).toBe(1);
+    });
+
+    it('Stripe injoignable : rien n’est effacé et l’admin a un message clair', async () => {
+        const { conn, calls } = makeConn(client);
+        await expect(createDataService({ conn, getStripe: () => makeStripe({ failCancel: true }) }).deleteClient('cl_7'))
+            .rejects.toThrow(/suppression interrompue, rien n’a été effacé/);
+        expect(deletes(calls).length).toBe(0);
+    });
+
+    it('sans accès Stripe (tests, scripts) : suppression comme avant, rapport vide', async () => {
+        const { conn } = makeConn(client);
+        const report = await createDataService({ conn }).deleteClient('cl_7');
+        expect(report.stripeSubscriptionsCanceled).toEqual([]);
+    });
+});

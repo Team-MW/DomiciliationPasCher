@@ -361,8 +361,8 @@ export function createHandler({ getConn = getDbConn, getAuth = getAuthUser } = {
         if (!conn) return res.status(500).json({ error: 'Base de données indisponible' });
 
         const sendEmail = (emailBody) => deliverEmail(emailBody, { baseUrl: getBaseUrl(req), source: 'manuel' });
-        const service = createDataService({ conn, sendEmail, deleteClerkUser, findClerkUserIdsByEmail, isProtectedEmail: isAdminEmail });
         let stripe = null;
+        const service = createDataService({ conn, sendEmail, deleteClerkUser, findClerkUserIdsByEmail, isProtectedEmail: isAdminEmail, getStripe: () => (stripe ||= getStripe()) });
         const ctx = { conn, service, sendEmail, baseUrl: getBaseUrl(req), getStripe: () => (stripe ||= getStripe()) };
 
         try {

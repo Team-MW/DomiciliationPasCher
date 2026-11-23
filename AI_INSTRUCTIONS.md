@@ -547,6 +547,9 @@ Leçons à garder :
   L'email porte le logo « G » Google + 5 étoiles (`googleReviewBlock`). Côté espace client, la carte « Votre avis compte »
   (`GoogleReviewCard`, i18n `espaceClient.review`) est dans la colonne de l'aperçu (compacte) et dans Aide ; même lien, masquée s'il est vide.
   Les vrais avis recueillis s'affichent en remplissant `home.testimonials.items` (fr/en/ru) : la section n'apparaît que si la liste n'est pas vide.
+- **23/11 — suppression d'une fiche = abonnement Stripe annulé** : `deleteClient` appelle d'abord
+  `cancelStripeSubscriptionsFor` (id relié + fiches Stripe portant l'email) ; si Stripe échoue, rien n'est effacé
+  (erreur explicite à l'admin). Avant, un client supprimé de la base continuait d'être prélevé.
 - **21/11 — questions légales R123-168 dans le tunnel** : écran « Votre entreprise », après la forme juridique.
   Source unique `shared/companyQuestions.js` (libellés fr/en/ru, `validateCompanyQuestions`, `summarizeCompanyQuestions`,
   `hasCompanyQuestions`). Clés extra_info : `docsComptablesLieu` (expert_comptable|domicile|autre), `docsComptablesCabinet`,

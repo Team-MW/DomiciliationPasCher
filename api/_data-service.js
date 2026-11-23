@@ -4,6 +4,7 @@ import { computeMissingDocuments } from '../shared/documentRequest.js';
 import { SOUSCRIPTION_LEADS_DDL } from '../shared/emailTables.js';
 import { ensureEmailLogTable } from './_email-kit.js';
 import { lightenExtraInfo, isTrustedDocumentUrl, dropPlaceholders } from './_client-extra.js';
+import { cancelStripeSubscriptionsFor } from './_stripe-billing.js';
 
 /** Pièces déposées dans le formulaire d'inscription : clé de l'URL, clé du nom d'origine, libellé affiché dans « Mes documents ». */
 const SIGNUP_DOCUMENTS = [
@@ -46,6 +47,7 @@ export function createDataService({
     deleteClerkUser = async () => {},
     findClerkUserIdsByEmail = async () => [],
     isProtectedEmail = () => false,
+    getStripe = null, // () => client Stripe ; absent = pas d'annulation d'abonnement (tests, scripts)
 }) {
     if (!conn) throw new Error('Connexion base de données indisponible');
 
@@ -220,7 +222,21 @@ export function createDataService({
             const client = await service.getClientById(id);
             const email = String(client?.email || '').trim().toLowerCase();
             const protectedAccount = Boolean(email) && isProtectedEmail(email);
-            const report = { clientId: id, email: email || null, clerkAccountsDeleted: 0, clerkSkipped: protectedAccount, errors: [] };
+            const report = { clientId: id, email: email || null, clerkAccountsDeleted: 0, clerkSkipped: protectedAccount, stripeSubscriptionsCanceled: [], errors: [] };
+
+            // 0. Abonnement Stripe : annulé AVANT d'effacer quoi que ce soit. Si Stripe ne répond pas, on s'arrête :
+            // une fiche effacée mais encore prélevée est pire qu'une fiche qui reste un jour de plus.
+            const stripe = typeof getStripe === 'function' ? getStripe() : null;
+            if (stripe && client) {
+                const customerId = parseExtraInfo(client.extra_info).stripe_customer_id || null;
+                try {
+                    const { canceled } = await cancelStripeSubscriptionsFor(stripe, { email, customerId });
+                    report.stripeSubscriptionsCanceled = canceled;
+                } catch (err) {
+                    console.error('Suppression client : annulation Stripe impossible', err?.message || err);
+                    throw new Error('Abonnement Stripe non annulé (Stripe injoignable) : suppression interrompue, rien n’a été effacé. Réessayez dans un instant.');
+                }
+            }
             // Suppression « au mieux » : une table absente est normale, tout autre échec est signalé à l'admin.
             const soft = async (label, sql, params) => {
                 try {

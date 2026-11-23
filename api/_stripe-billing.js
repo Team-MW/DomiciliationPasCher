@@ -168,3 +168,34 @@ export async function fetchStripeBilling(stripe, { email, customerId } = {}) {
         foundCustomerId: healthySub?.customer || (customerIds.length > 0 ? customerIds[0] : null),
     };
 }
+
+/**
+ * Annule tous les abonnements Stripe encore facturables d'un client (identifiant relié + fiches Stripe portant
+ * son email). Utilisé par la suppression d'une fiche : sans cela, le client continuait d'être prélevé après
+ * son effacement de la base (constaté le 23/11/2026). Renvoie les abonnements annulés et les fiches examinées.
+ */
+export async function cancelStripeSubscriptionsFor(stripe, { email, customerId } = {}) {
+    const customerIds = new Set();
+    if (customerId) customerIds.add(customerId);
+    const mail = String(email || '').trim().toLowerCase();
+    if (mail) {
+        const found = await stripe.customers.list({ email: mail, limit: 100 });
+        for (const c of found?.data || []) customerIds.add(c.id);
+    }
+    const canceled = [];
+    for (const cid of customerIds) {
+        let subs;
+        try {
+            subs = await stripe.subscriptions.list({ customer: cid, status: 'all', limit: 100 });
+        } catch (err) {
+            if (err?.code === 'resource_missing') continue; // fiche Stripe déjà supprimée
+            throw err;
+        }
+        for (const sub of subs?.data || []) {
+            if (['canceled', 'incomplete_expired'].includes(sub.status)) continue;
+            await stripe.subscriptions.cancel(sub.id);
+            canceled.push(sub.id);
+        }
+    }
+    return { canceled, customerIds: [...customerIds] };
+}

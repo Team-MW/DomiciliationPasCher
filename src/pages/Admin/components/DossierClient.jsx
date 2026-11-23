@@ -517,7 +517,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
             `Supprimer définitivement ${nameOrCompany} (${client.email || 'sans email'}) ?\n\n`
             + `Tout sera effacé de la base de données : fiche, messages, documents, courriers, rendez-vous, paiements, `
             + `demande d'inscription, relances, historique des emails et preuves de signature, ainsi que son compte de connexion (Clerk).\n\n`
-            + (hasStripeCustomer ? `⚠ Son abonnement Stripe n'est PAS annulé par cette suppression : annulez-le dans Stripe si les prélèvements doivent s'arrêter.\n\n` : '')
+            + `Son abonnement Stripe est annulé automatiquement : plus aucun prélèvement${hasStripeCustomer ? '' : ' (recherche par email si aucune fiche Stripe n’est reliée)'}.\n\n`
             + `Cette action est irréversible.`,
             { isDanger: true, title: 'Suppression définitive', confirmText: 'Tout supprimer' }
         );
@@ -528,6 +528,8 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                 onUpdate();
                 // On dit ce qui a VRAIMENT été fait (base, compte de connexion, échecs éventuels), au lieu d'un « tout est effacé » générique.
                 const lines = ['Fiche et données rattachées effacées de la base.'];
+                const subs = Array.isArray(report?.stripeSubscriptionsCanceled) ? report.stripeSubscriptionsCanceled : [];
+                lines.push(subs.length ? `Abonnement Stripe annulé (${subs.length}) : plus aucun prélèvement.` : 'Aucun abonnement Stripe actif trouvé pour cet email.');
                 if (report?.clerkSkipped) lines.push('Compte de connexion conservé : adresse administrateur protégée.');
                 else if (report?.clerkAccountsDeleted > 0) lines.push(`Compte de connexion supprimé (${report.clerkAccountsDeleted}).`);
                 else lines.push('Aucun compte de connexion à supprimer.');
