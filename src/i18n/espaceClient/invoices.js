@@ -20,6 +20,7 @@ export default {
         portalError: 'Impossible de configurer le compte Stripe. Veuillez contacter le support.',
         portalOpenError: "Impossible d'ouvrir le portail de paiement.",
         staleId: "L'identifiant Stripe enregistré est obsolète. Il va être réinitialisé, cliquez à nouveau sur le bouton.",
+        receivedBy: 'Règlement reçu — {method}',
         stripeConnectError: 'Erreur lors de la connexion à Stripe : {message}',
     },
     en: {
@@ -43,6 +44,7 @@ export default {
         portalError: 'Unable to set up the Stripe account. Please contact support.',
         portalOpenError: 'Unable to open the billing portal.',
         staleId: 'The saved Stripe ID is outdated. It will be reset — click the button again.',
+        receivedBy: 'Payment received — {method}',
         stripeConnectError: 'Error connecting to Stripe: {message}',
     },
     ru: {
@@ -66,6 +68,7 @@ export default {
         portalError: 'Не удалось настроить аккаунт Stripe. Свяжитесь с поддержкой.',
         portalOpenError: 'Не удалось открыть портал оплаты.',
         staleId: 'Сохранённый идентификатор Stripe устарел. Он будет сброшен — нажмите кнопку ещё раз.',
+        receivedBy: 'Оплата получена — {method}',
         stripeConnectError: 'Ошибка подключения к Stripe: {message}',
     },
 };

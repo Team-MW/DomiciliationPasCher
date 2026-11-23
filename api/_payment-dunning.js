@@ -3,6 +3,7 @@ import { scanFailedPayments } from './_stripe-failures.js';
 import { sendBrandedMail, escapeHtml, formatEuro, publicSiteUrl, CONTACT_EMAIL } from './_email-kit.js';
 import { buildPaymentFailedEmail, buildTerminationEmail } from './_email-templates.js';
 import { isPaymentGraceExpired, paymentGraceDeadline, formatDateFr, PAYMENT_GRACE_MONTHS } from '../shared/paymentGrace.js';
+import { isCoveredOutsideStripe } from '../shared/manualPayment.js';
 
 /** Montant au format français (28,80 €) ; null si inconnu ou dans une autre devise que l'euro. */
 const formatAmount = (amount, currency = 'eur') => {
@@ -90,10 +91,17 @@ export async function applyPaymentGracePolicy({
 
     let dunningEmailsSent = 0;
     let terminated = 0;
+    let coveredOutsideStripe = 0;
 
     for (const failure of openFailures) {
         try {
             const client = await findClient(conn, failure);
+            // Règlement reçu hors Stripe (virement annuel saisi dans la fiche) encore valable : la facture Stripe
+            // en échec ne vaut rien — ni relance, ni blocage, ni résiliation.
+            if (client && isCoveredOutsideStripe(parseExtra(client.extra_info), now)) {
+                coveredOutsideStripe++;
+                continue;
+            }
             const expired = isPaymentGraceExpired(failure.failedAt, now);
             // Pas de résiliation automatique d'un client qui a un abonnement sain : une facture
             // isolée (ancien abonnement) reste relancée et signalée à l'admin.
@@ -134,7 +142,7 @@ export async function applyPaymentGracePolicy({
         }
     }
 
-    return { failedPayments: openFailures.length, dunningEmailsSent, terminated };
+    return { failedPayments: openFailures.length, dunningEmailsSent, terminated, coveredOutsideStripe };
 }
 
 export async function processFailedPayments(stripe, { conn, now } = {}) {

@@ -13,6 +13,7 @@ import { openDataUrl } from '../../../utils/openDataUrl';
 import { HEAVY_PLACEHOLDER } from '../../../../shared/heavyPlaceholder.js';
 import { clientPlanPricing, PLAN_CATALOG, resolvePlanId } from '../../../../shared/plans.js';
 import { summarizeCompanyQuestions, hasCompanyQuestions } from '../../../../shared/companyQuestions.js';
+import { isStripePayment, isCoveredOutsideStripe } from '../../../../shared/manualPayment.js';
 
 const currentGridHt = (plan) => PLAN_CATALOG[resolvePlanId(plan)]?.ht;
 import AddInvoiceModal from './AddInvoiceModal';
@@ -168,15 +169,13 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                 invoice_ref: sp.invoice_ref || `STRIPE-${sp.id.substring(3, 10)}`
                             }));
 
-                        // On affiche UNIQUEMENT Stripe si on a trouvé des paiements Stripe
-                        if (formattedStripe.length > 0) {
-                            const sorted = formattedStripe.sort((a, b) => new Date(b.date) - new Date(a.date));
-                            stripePaymentsCache.current.set(client.id, sorted);
-                            setPayments(sorted);
-                        } else {
-                            // Sinon on garde les manuels s'il y en a
-                            setPayments(pay);
-                        }
+                        // Stripe + règlements saisis à la main (virement annuel…) : avant, dès qu'un paiement Stripe
+                        // existait (même en échec), les saisies manuelles disparaissaient de la fiche.
+                        const stripeIds = new Set(formattedStripe.map(sp => sp.id));
+                        const locals = (pay || []).filter(lp => !isStripePayment(lp) && !stripeIds.has(lp.id));
+                        const merged = [...formattedStripe, ...locals].sort((a, b) => new Date(b.date) - new Date(a.date));
+                        if (formattedStripe.length > 0) stripePaymentsCache.current.set(client.id, formattedStripe);
+                        setPayments(merged);
                     }
 
                     // L'identifiant relié doit être la fiche Stripe qui porte l'abonnement actif (sinon : « Aucune facture »).
@@ -191,7 +190,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
 
                     // Vérifier le statut de l'abonnement Stripe pour automatiser les statuts client
                     if (subStatus) {
-                        const newClientStatus = resolveClientStatusFromStripe(client.status, subStatus);
+                        const newClientStatus = resolveClientStatusFromStripe(client.status, subStatus, client.extra_info);
 
                         if (newClientStatus !== client.status) {
                             await adminDataService.updateClientStatus(client.id, newClientStatus);
@@ -387,13 +386,17 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
 
     const handleAddInvoice = () => setIsAddingInvoice(true);
 
-    const submitInvoice = async ({ amount, date }) => {
+    const submitInvoice = async ({ amount, date, method, coveredUntil }) => {
         try {
             setIsLoading(true);
-            await adminDataService.addPayment(client.id, { amount, date });
+            const saved = await adminDataService.addPayment(client.id, { amount, date, method, coveredUntil });
             const pay = await adminDataService.getPayments(client.id);
-            setPayments(pay);
+            const stripeOnes = stripePaymentsCache.current.get(client.id) || [];
+            const stripeIds = new Set(stripeOnes.map(sp => sp.id));
+            setPayments([...stripeOnes, ...(pay || []).filter(lp => !isStripePayment(lp) && !stripeIds.has(lp.id))].sort((a, b) => new Date(b.date) - new Date(a.date)));
             setIsAddingInvoice(false);
+            onUpdate(); // marqueur « à jour jusqu'au » et statut éventuellement repassé en actif
+            if (saved?.regularized) await showAlert('Règlement enregistré. La fiche repasse en « actif » : plus de relance d’impayé jusqu’à la fin de la période couverte.', { title: 'Client régularisé' });
         } catch (err) {
             console.error('Ajout de facture :', err);
             await showAlert("Erreur lors de l'ajout de la facture. Réessayez.", { isDanger: true });
@@ -465,7 +468,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
             // Vérifier le statut de l'abonnement Stripe pour automatiser les statuts client
             let statusUpdated = false;
             if (subStatus) {
-                const newClientStatus = resolveClientStatusFromStripe(client.status, subStatus);
+                const newClientStatus = resolveClientStatusFromStripe(client.status, subStatus, client.extra_info);
 
                 if (newClientStatus !== client.status) {
                     await adminDataService.updateClientStatus(client.id, newClientStatus);
@@ -2059,6 +2062,19 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                 </div>
                             </div>
 
+                            {(() => {
+                                const ex = parseExtraInfo(client.extra_info);
+                                if (!ex.manual_paid_until) return null;
+                                const covered = isCoveredOutsideStripe(ex);
+                                const until = new Date(ex.manual_paid_until).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
+                                return (
+                                    <div style={{ marginBottom: '14px', padding: '12px 16px', borderRadius: '10px', background: covered ? '#F0FDF4' : '#FFF7ED', border: `1px solid ${covered ? '#BBF7D0' : '#FED7AA'}`, color: covered ? '#166534' : '#9A3412', fontSize: '13px', fontWeight: '600' }}>
+                                        {covered
+                                            ? `Réglé hors Stripe (${ex.manual_paid_method || 'saisie manuelle'}) : client à jour jusqu'au ${until}. Les échecs de prélèvement Stripe sont ignorés jusqu'à cette date.`
+                                            : `Le règlement hors Stripe a expiré le ${until} : enregistrez le nouveau règlement, ou l'abonnement Stripe redevient la référence.`}
+                                    </div>
+                                );
+                            })()}
                             <div style={{ border: '1px solid #F1F5F9', borderRadius: '12px', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
                                 <table className="admin-table" style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
                                     <thead>
@@ -2372,6 +2388,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
             {isAddingInvoice && (
                 <AddInvoiceModal
                     defaultAmount={defaultInvoiceAmount()}
+                    frequence={parseExtraInfo(client.extra_info).frequence === 'annuel' ? 'annuel' : 'mensuel'}
                     clientLabel={client.company || client.name || client.email}
                     onCancel={() => setIsAddingInvoice(false)}
                     onSubmit={submitInvoice}

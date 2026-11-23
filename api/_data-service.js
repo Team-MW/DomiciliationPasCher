@@ -5,6 +5,7 @@ import { SOUSCRIPTION_LEADS_DDL } from '../shared/emailTables.js';
 import { ensureEmailLogTable } from './_email-kit.js';
 import { lightenExtraInfo, isTrustedDocumentUrl, dropPlaceholders } from './_client-extra.js';
 import { cancelStripeSubscriptionsFor } from './_stripe-billing.js';
+import { MANUAL_PAYMENT_METHODS } from '../shared/manualPayment.js';
 
 /** Pièces déposées dans le formulaire d'inscription : clé de l'URL, clé du nom d'origine, libellé affiché dans « Mes documents ». */
 const SIGNUP_DOCUMENTS = [
@@ -936,7 +937,30 @@ export function createDataService({
                  VALUES (?, ?, ?, ?, ?, ?, ?)`,
                 [id, clientId, amount, status, method, date, invoice_ref]
             );
-            return { id, clientId, amount, status, method, date, invoice_ref };
+
+            // Règlement reçu hors Stripe (virement, chèque…) : la fiche est « à jour jusqu'au » `coveredUntil`.
+            // Sans ce marqueur, l'abonnement Stripe en échec continuait à bloquer et relancer un client qui a payé.
+            const coveredUntil = /^\d{4}-\d{2}-\d{2}$/.test(String(p.coveredUntil || '')) ? String(p.coveredUntil) : null;
+            let regularized = false;
+            if (coveredUntil && status === 'payé' && MANUAL_PAYMENT_METHODS.includes(method)) {
+                const res = await conn.execute('SELECT status, extra_info FROM clients WHERE id = ?', [clientId]);
+                const row = res.rows?.[0];
+                if (row) {
+                    const extra = parseExtraInfo(row.extra_info);
+                    const previous = String(extra.manual_paid_until || '');
+                    const next = {
+                        ...extra,
+                        manual_paid_until: previous > coveredUntil ? previous : coveredUntil,
+                        manual_paid_method: method,
+                        manual_paid_at: date,
+                    };
+                    const failed = ['echec_paiement', 'impayé'].includes(row.status);
+                    if (failed) delete next.payment_issue_since;
+                    await conn.execute('UPDATE clients SET status = ?, extra_info = ? WHERE id = ?', [failed ? 'actif' : row.status, JSON.stringify(next), clientId]);
+                    regularized = failed;
+                }
+            }
+            return { id, clientId, amount, status, method, date, invoice_ref, coveredUntil, regularized };
         },
 
         async getPaymentById(id) {

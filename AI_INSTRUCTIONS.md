@@ -547,6 +547,12 @@ Leçons à garder :
   L'email porte le logo « G » Google + 5 étoiles (`googleReviewBlock`). Côté espace client, la carte « Votre avis compte »
   (`GoogleReviewCard`, i18n `espaceClient.review`) est dans la colonne de l'aperçu (compacte) et dans Aide ; même lien, masquée s'il est vide.
   Les vrais avis recueillis s'affichent en remplissant `home.testimonials.items` (fr/en/ru) : la section n'apparaît que si la liste n'est pas vide.
+- **23/11 — règlement reçu hors Stripe (virement annuel…)** : « + Ajouter une facture » dans la fiche demande le mode de
+  règlement (`MANUAL_PAYMENT_METHODS`, shared/manualPayment.js) et « client à jour jusqu'au » (12 mois annuel / 1 mois).
+  `addPayment` pose `extra.manual_paid_until` (+ `manual_paid_method`, `manual_paid_at`) et repasse une fiche
+  echec_paiement/impayé en actif. Tant que la date n'est pas passée : `resolveClientStatusFromStripe` ignore les échecs
+  Stripe, le cron impayés saute le client (`coveredOutsideStripe`), fiche admin = Stripe + saisies manuelles fusionnées,
+  espace client montre « Règlement reçu — Virement bancaire ». L'abonnement Stripe en échec reste à annuler dans Stripe.
 - **23/11 — suppression d'une fiche = abonnement Stripe annulé** : `deleteClient` appelle d'abord
   `cancelStripeSubscriptionsFor` (id relié + fiches Stripe portant l'email) ; si Stripe échoue, rien n'est effacé
   (erreur explicite à l'admin). Avant, un client supprimé de la base continuait d'être prélevé.

@@ -1,5 +1,6 @@
 import { adminDataService } from '../../../services/adminDataService';
 import { resolveClientStatusFromStripe } from '../../../utils/stripeClientStatus';
+import { isManualPayment } from '../../../../shared/manualPayment.js';
 import { useTranslation } from '../../../i18n/LanguageContext';
 import { appAlert } from '../../../components/AppDialog/dialogApi';
 import { useState, useEffect } from 'react';
@@ -114,17 +115,24 @@ export default function Factures({ clientData, setClientData }) {
                     }
                 }
 
-                // Uniquement les factures Stripe (in_…), jamais les lignes locales du logiciel.
+                // Factures Stripe (in_…) + règlements reçus hors Stripe saisis par l'admin avec un mode explicite
+                // (virement, chèque…). Les autres lignes locales du logiciel ne sont jamais montrées au client.
                 const formattedStripe = stripePayments
                     .filter(sp => sp.id && sp.id.startsWith('in_'))
                     .map(sp => ({
                         ...sp,
                         invoice_ref: sp.invoice_ref || `STRIPE-${sp.id.substring(3, 10)}`
                     }));
-                setRealPayments(formattedStripe.sort((a, b) => new Date(b.date) - new Date(a.date)));
+                let manual = [];
+                try {
+                    manual = (await adminDataService.getPayments(clientData.id) || []).filter(isManualPayment);
+                } catch (e) {
+                    console.warn('Règlements manuels non chargés :', e?.message || e);
+                }
+                setRealPayments([...formattedStripe, ...manual].sort((a, b) => new Date(b.date) - new Date(a.date)));
 
                 if (syncData.subscriptionStatus) {
-                    const newClientStatus = resolveClientStatusFromStripe(clientData.status, syncData.subscriptionStatus);
+                    const newClientStatus = resolveClientStatusFromStripe(clientData.status, syncData.subscriptionStatus, clientData.extra_info);
                     if (newClientStatus !== clientData.status) {
                         await adminDataService.updateClientStatus(clientData.id, newClientStatus);
                         if (setClientData) {
@@ -172,6 +180,8 @@ export default function Factures({ clientData, setClientData }) {
             amountHT,
             status: p.status,
             stripeUrl,
+            manual: isManualPayment(p),
+            method: p.method,
         };
     });
 
@@ -247,34 +257,40 @@ export default function Factures({ clientData, setClientData }) {
                             </div>
 
                             <div className="case-card-footer">
-                                <button
-                                    className={fac.status === 'payé' ? "ec-btn-primary" : "ec-btn-primary danger"}
-                                    onClick={() => fac.stripeUrl ? openStripeInvoice(fac) : handleManagePaymentMethods()}
-                                    disabled={isPortalLoading || (fac.status === 'payé' && !fac.stripeUrl)}
-                                    title={fac.status === 'payé' && !fac.stripeUrl ? t('espaceClient.invoices.unavailableHint') : undefined}
-                                    style={{ width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', opacity: (isPortalLoading || (fac.status === 'payé' && !fac.stripeUrl)) ? 0.6 : 1, cursor: (isPortalLoading || (fac.status === 'payé' && !fac.stripeUrl)) ? 'not-allowed' : 'pointer', backgroundColor: fac.status === 'payé' ? '' : '#ef4444' }}
-                                >
-                                    {fac.status === 'payé' ? (
-                                        fac.stripeUrl ? (
+                                {fac.manual ? (
+                                    <div className="ec-manual-receipt" style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', background: '#F0FDF4', color: '#166534', fontSize: '13px', fontWeight: '600', textAlign: 'center' }}>
+                                        {interpolate(t('espaceClient.invoices.receivedBy'), { method: fac.method })}
+                                    </div>
+                                ) : (
+                                    <button
+                                        className={fac.status === 'payé' ? "ec-btn-primary" : "ec-btn-primary danger"}
+                                        onClick={() => fac.stripeUrl ? openStripeInvoice(fac) : handleManagePaymentMethods()}
+                                        disabled={isPortalLoading || (fac.status === 'payé' && !fac.stripeUrl)}
+                                        title={fac.status === 'payé' && !fac.stripeUrl ? t('espaceClient.invoices.unavailableHint') : undefined}
+                                        style={{ width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', opacity: (isPortalLoading || (fac.status === 'payé' && !fac.stripeUrl)) ? 0.6 : 1, cursor: (isPortalLoading || (fac.status === 'payé' && !fac.stripeUrl)) ? 'not-allowed' : 'pointer', backgroundColor: fac.status === 'payé' ? '' : '#ef4444' }}
+                                    >
+                                        {fac.status === 'payé' ? (
+                                            fac.stripeUrl ? (
+                                                <>
+                                                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                                        <polyline points="7 10 12 15 17 10"></polyline>
+                                                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                                                    </svg>
+                                                    {t('espaceClient.invoices.stripeInvoice')}
+                                                </>
+                                            ) : t('espaceClient.invoices.unavailable')
+                                        ) : (
                                             <>
                                                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                                                    <polyline points="7 10 12 15 17 10"></polyline>
-                                                    <line x1="12" y1="15" x2="12" y2="3"></line>
+                                                    <rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect>
+                                                    <line x1="1" y1="10" x2="23" y2="10"></line>
                                                 </svg>
-                                                {t('espaceClient.invoices.stripeInvoice')}
+                                                {t('espaceClient.invoices.payUnpaid')}
                                             </>
-                                        ) : t('espaceClient.invoices.unavailable')
-                                    ) : (
-                                        <>
-                                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                                <rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect>
-                                                <line x1="1" y1="10" x2="23" y2="10"></line>
-                                            </svg>
-                                            {t('espaceClient.invoices.payUnpaid')}
-                                        </>
-                                    )}
-                                </button>
+                                        )}
+                                    </button>
+                                )}
                             </div>
                         </div>
                     ))}

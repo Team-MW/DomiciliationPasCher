@@ -258,7 +258,7 @@ export default function EspaceClient() {
                     console.error(e);
                 }
             }
-            const newStatus = resolveClientStatusFromStripe(clientData.status, syncData.subscriptionStatus);
+            const newStatus = resolveClientStatusFromStripe(clientData.status, syncData.subscriptionStatus, clientData.extra_info);
             if (newStatus !== clientData.status) {
                 await adminDataService.updateClientStatus(clientData.id, newStatus);
                 setClientData((prev) => ({ ...prev, status: newStatus }));

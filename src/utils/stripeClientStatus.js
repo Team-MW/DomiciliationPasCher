@@ -1,3 +1,15 @@
+import { isCoveredOutsideStripe } from '../../shared/manualPayment.js';
+
+const parseExtra = (raw) => {
+    try {
+        let extra = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (typeof extra === 'string') extra = JSON.parse(extra);
+        return extra && typeof extra === 'object' ? extra : {};
+    } catch {
+        return {};
+    }
+};
+
 // Statuts d'abonnement Stripe traduisant un problème de paiement.
 // `incomplete` = tout premier prélèvement refusé, l'abonnement n'a jamais démarré.
 const FAILING_SUB_STATUSES = ['past_due', 'unpaid', 'incomplete'];
@@ -10,9 +22,14 @@ const FAILED_CLIENT_STATUSES = ['echec_paiement', 'impayé'];
  *
  * @param {string} currentStatus - statut actuel en base
  * @param {string} subscriptionStatus - statut renvoyé par /api/list-payments
+ * @param {object|string} [extraInfo] - extra_info du client (marqueur manual_paid_until)
  * @returns {string} statut à appliquer
  */
-export function resolveClientStatusFromStripe(currentStatus, subscriptionStatus) {
+export function resolveClientStatusFromStripe(currentStatus, subscriptionStatus, extraInfo = null) {
+    // Règlement reçu hors Stripe (virement annuel…) encore valable : l'échec Stripe ne compte pas.
+    if (isCoveredOutsideStripe(parseExtra(extraInfo))) {
+        return FAILED_CLIENT_STATUSES.includes(currentStatus) ? 'actif' : currentStatus;
+    }
     if (!subscriptionStatus) return currentStatus;
 
     // `canceled` ne résilie JAMAIS la fiche ici : Stripe annule un abonnement ~3 semaines après un refus de
