@@ -171,6 +171,10 @@ describe('Suppression d’un client : abonnement Stripe annulé d’abord (23/11
                     : [{ id: 'sub_past_due', status: 'past_due' }] })),
                 cancel: vi.fn(async (id) => { if (failCancel) throw new Error('Stripe down'); canceled.push(id); return { id }; }),
             },
+            invoices: {
+                list: vi.fn(async ({ customer }) => ({ data: customer === 'cus_linked' ? [{ id: 'in_open_1', status: 'open' }] : [] })),
+                voidInvoice: vi.fn(async (id) => ({ id, status: 'void' })),
+            },
         };
     };
 
@@ -181,6 +185,9 @@ describe('Suppression d’un client : abonnement Stripe annulé d’abord (23/11
         expect(stripe.canceled.sort()).toEqual(['sub_active', 'sub_past_due']);
         expect(report.stripeSubscriptionsCanceled.sort()).toEqual(['sub_active', 'sub_past_due']);
         expect(stripe.customers.list).toHaveBeenCalledWith({ email: 'pub@test.fr', limit: 100 });
+        // Les factures encore ouvertes sont annulées : sinon Stripe retente le prélèvement même sans abonnement.
+        expect(stripe.invoices.voidInvoice).toHaveBeenCalledWith('in_open_1');
+        expect(report.stripeSubscriptionsCanceled).not.toContain('sub_old');
         expect(findDelete(calls, 'clients').length).toBe(1);
     });
 

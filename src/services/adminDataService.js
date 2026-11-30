@@ -37,7 +37,7 @@ const REMOTE_METHODS = [
     // clients
     'getClients', 'getClientById', 'getClientByEmail', 'getClientBySessionId', 'addClient',
     'updateClientClerkId', 'updateDemandeClerkId', 'updateClientProfile', 'updateClientAddress',
-    'updateClientStatus', 'updateClientExtraInfo', 'deleteClient', 'getMyAccount',
+    'updateClientStatus', 'updateClientExtraInfo', 'deleteClient', 'getMyAccount', 'stopStripeBilling',
     'clerkAccountsForClient', 'linkClerkAccount', 'verifyClerkEmail', 'sendEmailVerificationCode', 'verifyEmailWithProof', 'confirmEmailVerificationCode', 'sendLoginLink',
     // demandes et souscription
     'getDemandes', 'getInscriptionsNonFinalisees', 'addDemande', 'getDemandeBySessionId', 'getStatsDashboard',

@@ -183,6 +183,7 @@ export async function cancelStripeSubscriptionsFor(stripe, { email, customerId }
         for (const c of found?.data || []) customerIds.add(c.id);
     }
     const canceled = [];
+    const voided = [];
     for (const cid of customerIds) {
         let subs;
         try {
@@ -196,6 +197,15 @@ export async function cancelStripeSubscriptionsFor(stripe, { email, customerId }
             await stripe.subscriptions.cancel(sub.id);
             canceled.push(sub.id);
         }
+        // Factures encore ouvertes : annulées, sinon Stripe continue de retenter le prélèvement (jusqu'à 9 fois)
+        // même après l'annulation de l'abonnement.
+        if (typeof stripe.invoices?.list === 'function') {
+            const open = await stripe.invoices.list({ customer: cid, status: 'open', limit: 100 });
+            for (const inv of open?.data || []) {
+                await stripe.invoices.voidInvoice(inv.id);
+                voided.push(inv.id);
+            }
+        }
     }
-    return { canceled, customerIds: [...customerIds] };
+    return { canceled, voided, customerIds: [...customerIds] };
 }

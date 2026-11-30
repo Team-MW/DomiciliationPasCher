@@ -7,7 +7,7 @@ import { deliverEmail } from './_email-core.js';
 import { createDataService } from './_data-service.js';
 import { getAuthUser, getOwnership, userOwnsStripeCustomer, isAdminEmail } from './_auth.js';
 import { sanitizeClientExtra, isSafeDocumentUrl, isTrustedDocumentUrl } from './_client-extra.js';
-import { fetchStripeBilling } from './_stripe-billing.js';
+import { fetchStripeBilling, cancelStripeSubscriptionsFor } from './_stripe-billing.js';
 import { reconcilePendingPayment } from './_payment-reconcile.js';
 import { fulfillCheckoutSession, isCheckoutSessionPaid } from './_checkout-fulfillment.js';
 import { processMailNotifications } from './_notifications.js';
@@ -139,6 +139,21 @@ const CLIENT_METHODS = {
             });
         }
         return { clientId, clientEmail: email, accounts };
+    },
+
+    /**
+     * ADMIN — arrête les prélèvements Stripe d'un client (profil de test, client passé au virement, résiliation) :
+     * abonnements annulés + factures ouvertes annulées, pour la fiche Stripe reliée et toute fiche portant son email.
+     * La fiche client n'est pas modifiée (statut, historique) ; seul un marqueur `stripe_billing_stopped_at` est posé.
+     */
+    async stopStripeBilling(ctx, [clientId]) {
+        if (!ctx.user?.isAdmin) throw new HttpError(403, 'Accès réservé à l’administration');
+        const client = await ctx.service.getClientById(clientId);
+        if (!client) throw new HttpError(404, 'Client introuvable');
+        const extra = parseExtraInfo(client.extra_info);
+        const result = await cancelStripeSubscriptionsFor(ctx.getStripe(), { email: client.email, customerId: extra.stripe_customer_id || null });
+        await ctx.service.updateClientExtraInfo(clientId, { stripe_billing_stopped_at: new Date().toISOString() });
+        return result;
     },
 
     /** ADMIN — marque l'email d'un compte de connexion comme vérifié (le client est bloqué par « email non vérifié »). */

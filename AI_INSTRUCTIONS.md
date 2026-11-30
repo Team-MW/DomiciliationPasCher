@@ -553,6 +553,9 @@ Leçons à garder :
   echec_paiement/impayé en actif. Tant que la date n'est pas passée : `resolveClientStatusFromStripe` ignore les échecs
   Stripe, le cron impayés saute le client (`coveredOutsideStripe`), fiche admin = Stripe + saisies manuelles fusionnées,
   espace client montre « Règlement reçu — Virement bancaire ». L'abonnement Stripe en échec reste à annuler dans Stripe.
+- **30/11 — bouton « Arrêter les prélèvements Stripe »** (fiche admin, méthode `stopStripeBilling`) : abonnements annulés
+  + factures ouvertes annulées (void) pour l'id relié et toute fiche Stripe portant l'email ; la fiche reste. Même helper
+  `cancelStripeSubscriptionsFor` que la suppression (qui annule donc aussi les factures ouvertes).
 - **23/11 — suppression d'une fiche = abonnement Stripe annulé** : `deleteClient` appelle d'abord
   `cancelStripeSubscriptionsFor` (id relié + fiches Stripe portant l'email) ; si Stripe échoue, rien n'est effacé
   (erreur explicite à l'admin). Avant, un client supprimé de la base continuait d'être prélevé.

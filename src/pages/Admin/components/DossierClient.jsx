@@ -490,6 +490,31 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
         }
     };
 
+    const handleStopStripeBilling = async () => {
+        const confirmed = await showConfirm(
+            `Arrêter les prélèvements Stripe de ${client.company || client.name || client.email} ?\n\n`
+            + `Tous ses abonnements Stripe seront annulés et ses factures impayées annulées (plus aucune nouvelle tentative de prélèvement). `
+            + `La fiche reste en place : à utiliser pour un profil de test, un client passé au virement, ou une résiliation.`,
+            { isDanger: true, title: 'Arrêter les prélèvements', confirmText: 'Arrêter les prélèvements' }
+        );
+        if (!confirmed) return;
+        setIsLoading(true);
+        try {
+            const r = await adminDataService.stopStripeBilling(client.id);
+            const subs = Array.isArray(r?.canceled) ? r.canceled.length : 0;
+            const inv = Array.isArray(r?.voided) ? r.voided.length : 0;
+            await showAlert(subs || inv
+                ? `${subs} abonnement(s) annulé(s), ${inv} facture(s) impayée(s) annulée(s). Plus aucun prélèvement pour cet email.`
+                : 'Aucun abonnement actif ni facture ouverte trouvés dans Stripe pour cet email : rien à arrêter.', { title: 'Prélèvements arrêtés' });
+            onUpdate();
+        } catch (e) {
+            console.error('Arrêt des prélèvements Stripe :', e);
+            await showAlert(`Impossible d'arrêter les prélèvements : ${e.message || e}`, { isDanger: true });
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
     const handleMarkImpaye = async () => {
         const confirmed = await showConfirm(`Alerte: Déclarer ce client en défaut de paiement ? Son statut passera à 'impayé' et un email d'avertissement lui sera envoyé.`, { isDanger: true });
         if (confirmed) {
@@ -2619,6 +2644,14 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                 style={{ background: '#fff1f2', color: '#9f1239', borderColor: '#fda4af', borderStyle: 'solid', borderWidth: '1px', padding: '10px', borderRadius: '8px', fontWeight: '600', cursor: 'pointer', fontSize: '13px', width: '100%' }}
                             >
                                 {isLoading ? 'Chargement...' : 'Le client a un impayé'}
+                            </button>
+                            <button
+                                className="btn-danger-outline"
+                                onClick={handleStopStripeBilling}
+                                disabled={isLoading}
+                                style={{ background: '#FFF7ED', color: '#9A3412', borderColor: '#FDBA74', borderStyle: 'solid', borderWidth: '1px', padding: '10px', borderRadius: '8px', fontWeight: '600', cursor: 'pointer' }}
+                            >
+                                {isLoading ? 'Chargement...' : 'Arrêter les prélèvements Stripe'}
                             </button>
                             <button
                                 className="btn-danger-outline"
