@@ -553,6 +553,10 @@ Leçons à garder :
   echec_paiement/impayé en actif. Tant que la date n'est pas passée : `resolveClientStatusFromStripe` ignore les échecs
   Stripe, le cron impayés saute le client (`coveredOutsideStripe`), fiche admin = Stripe + saisies manuelles fusionnées,
   espace client montre « Règlement reçu — Virement bancaire ». L'abonnement Stripe en échec reste à annuler dans Stripe.
+- **30/11 — arrêt des prélèvements depuis le poste** : `node scripts/maintenance/stripe-stop-billing.mjs <email|cus_…> [--go]`
+  (aperçu sans --go ; `--list` = abonnements facturables). Clé restreinte Stripe dans `.env.stripe-admin.local`
+  (`STRIPE_ADMIN_KEY=rk_live_…`, ignoré par git : Customers lecture, Subscriptions écriture, Invoices écriture).
+  Le MCP Stripe ne voit pas le compte du site : c'est ce script qu'il faut utiliser.
 - **30/11 — bouton « Arrêter les prélèvements Stripe »** (fiche admin, méthode `stopStripeBilling`) : abonnements annulés
   + factures ouvertes annulées (void) pour l'id relié et toute fiche Stripe portant l'email ; la fiche reste. Même helper
   `cancelStripeSubscriptionsFor` que la suppression (qui annule donc aussi les factures ouvertes).
