@@ -10,6 +10,8 @@ describe('kit email commun', () => {
     it('impose le nom d’expéditeur et le pied de page légal', () => {
         expect(brandedFrom('contact@domiciliation-pas-cher.com')).toBe('"domiciliation-pas-cher.com" <contact@domiciliation-pas-cher.com>');
         expect(brandedFrom('Autre <x@y.fr>')).toBe('"domiciliation-pas-cher.com" <x@y.fr>');
+        // Emails automatiques : nom « ne pas répondre », même adresse (Gmail réécrit toute autre adresse).
+        expect(brandedFrom('x@y.fr', { noReply: true })).toBe('"Domiciliation Pas Cher (ne pas répondre)" <x@y.fr>');
         const html = wrapEmail('<p>Salut</p>', { unsubscribeUrl: 'https://x/unsub' });
         expect(html).toContain('AG/DOM/2026/06');
         expect(html).toContain('150 rue Nicolas Louis Vauquelin');

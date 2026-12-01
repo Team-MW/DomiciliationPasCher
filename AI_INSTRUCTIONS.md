@@ -553,6 +553,11 @@ Leçons à garder :
   echec_paiement/impayé en actif. Tant que la date n'est pas passée : `resolveClientStatusFromStripe` ignore les échecs
   Stripe, le cron impayés saute le client (`coveredOutsideStripe`), fiche admin = Stripe + saisies manuelles fusionnées,
   espace client montre « Règlement reçu — Virement bancaire ». L'abonnement Stripe en échec reste à annuler dans Stripe.
+- **01/12 — expéditeur « ne pas répondre »** : toujours Gmail (adresse inchangée, Gmail réécrit toute autre adresse) ;
+  seul le NOM change : `Domiciliation Pas Cher (ne pas répondre)` pour les emails automatiques, nom normal pour les
+  alertes internes et les types `replyable` (review_request, souscription_reminder, domicile_terminated :
+  leur texte dit « répondez à cet email »). `isNoReplyType` (shared/emailTypes.js), `brandedFrom(from, { noReply })`.
+  Reply-To = contact@ dans tous les cas. Passage à noreply@ via SMTP Infomaniak : mis de côté (voir mémoire).
 - **01/12 — pièces du tunnel** : justificatif de domicile = PLUSIEURS fichiers (`justificatifDomicileFiles`/`Names` dans
   le formulaire ; `justificatifDomicileUrls` + `justificatifDomicileUrl` (= 1er) dans extra_info) ; statuts facultatifs
   (`statutsFile`/`statuts` → `statutsUrl`) avec le message « Besoin d'aide dans l'édition des statuts ? … ».

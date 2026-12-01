@@ -140,7 +140,7 @@ describe('envoi manuel : /api/email', () => {
         expect(sendMail).toHaveBeenCalledTimes(1);
         const sent = sendMail.mock.calls[0][0];
         expect(sent.to).toBe('client@exemple.fr');
-        expect(sent.from).toBe('"domiciliation-pas-cher.com" <expediteur@test.fr>');
+        expect(sent.from).toBe('"Domiciliation Pas Cher (ne pas répondre)" <expediteur@test.fr>'); // automatique : nom « ne pas répondre »
         expect(sent.replyTo).toBe(CONTACT_EMAIL);
         expect(sent.html).toContain('Votre colis est arrivé');
         expect(sent.text).toContain('Votre colis est arrivé');

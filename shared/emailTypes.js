@@ -16,7 +16,7 @@ export const EMAIL_TYPE_INFO = Object.freeze({
     access_activation: { label: 'Activation de l’accès (lien 1 clic)', category: 'Compte', source: 'auto' },
     login_link: { label: 'Lien de connexion demandé', category: 'Compte', source: 'client' },
     booking_decision: { label: 'Réservation acceptée / refusée', category: 'Réservations', source: 'manuel' },
-    review_request: { label: 'Demande d’avis Google (J+7)', category: 'Compte', source: 'auto' },
+    review_request: { replyable: true, label: 'Demande d’avis Google (J+7)', category: 'Compte', source: 'auto' },
     request_documents: { label: 'Demande de documents', category: 'Documents', source: 'auto' },
     request_documents_reminder: { label: 'Relance documents manquants', category: 'Documents', source: 'auto' },
     post_signature: { label: 'Contrat signé (accusé)', category: 'Documents', source: 'client' },
@@ -28,8 +28,8 @@ export const EMAIL_TYPE_INFO = Object.freeze({
     payment_failed: { label: 'Paiement en échec', category: 'Paiement', source: 'auto' },
     payment_reminder: { label: 'Relance de paiement', category: 'Paiement', source: 'manuel' },
     renewal_reminder: { label: 'Rappel d’échéance annuelle', category: 'Paiement', source: 'auto' },
-    domicile_terminated: { label: 'Résiliation pour impayé', category: 'Paiement', source: 'auto' },
-    souscription_reminder: { label: 'Relance inscription non terminée', category: 'Prospect', source: 'auto' },
+    domicile_terminated: { replyable: true, label: 'Résiliation pour impayé', category: 'Paiement', source: 'auto' },
+    souscription_reminder: { replyable: true, label: 'Relance inscription non terminée', category: 'Prospect', source: 'auto' },
     consultation_creation: { label: 'Demande de consultation (accusé)', category: 'Prospect', source: 'client' },
     email_verification: { label: 'Code de vérification de l’adresse email', category: 'Compte', source: 'client' },
     admin_new_client: { label: 'Alerte : nouveau client', category: 'Interne', source: 'interne' },
@@ -51,6 +51,17 @@ export const EMAIL_SOURCES = Object.freeze({
     client: 'Action du client',
     interne: 'Alerte équipe',
 });
+
+/**
+ * Vrai pour les emails envoyés « sans réponse attendue » : le nom d'expéditeur affiche « ne pas répondre ».
+ * Faux pour les alertes internes et les emails qui invitent explicitement à répondre (`replyable`).
+ * Le Reply-To reste la boîte contact dans tous les cas : une réponse arrive quand même à l'équipe.
+ */
+export function isNoReplyType(type) {
+    const info = EMAIL_TYPE_INFO[type];
+    if (!info) return true;
+    return info.source !== 'interne' && !info.replyable;
+}
 
 export function emailTypeInfo(type) {
     return EMAIL_TYPE_INFO[type] || { label: type || 'Email', category: 'Autre', source: 'auto' };

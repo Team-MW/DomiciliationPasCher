@@ -1,6 +1,6 @@
 import { DOMICILIATION_ADDRESS_ONE_LINE, AGREMENT_NUMBER } from '../shared/company.js';
 import { EMAIL_LOGS_DDL, EMAIL_LOGS_MIGRATIONS, EMAIL_LOG_BODY_MAX } from '../shared/emailTables.js';
-import { emailTypeInfo } from '../shared/emailTypes.js';
+import { emailTypeInfo, isNoReplyType } from '../shared/emailTypes.js';
 
 export const BRAND_NAME = 'Domiciliation Pas Cher';
 /** Nom affiché comme expéditeur dans la boîte de réception (demande client, nov. 2026). */
@@ -36,11 +36,14 @@ export function escapeHtml(value) {
 }
 
 /** "domiciliation-pas-cher.com" <adresse> — garde l'adresse SMTP_FROM, impose le nom d'expéditeur. */
-export function brandedFrom(smtpFrom) {
+/** Nom affiché des emails automatiques : l'adresse reste celle du SMTP (Gmail la réécrit), seul le nom change. */
+export const NO_REPLY_SENDER_NAME = `${BRAND_NAME} (ne pas répondre)`;
+
+export function brandedFrom(smtpFrom, { noReply = false } = {}) {
     const raw = String(smtpFrom || CONTACT_EMAIL);
     const match = raw.match(/<([^>]+)>/);
     const address = (match ? match[1] : raw).trim();
-    return `"${SENDER_NAME}" <${address}>`;
+    return `"${noReply ? NO_REPLY_SENDER_NAME : SENDER_NAME}" <${address}>`;
 }
 
 /** URL publique du site pour les emails envoyés sans requête (cron). */
@@ -213,6 +216,7 @@ export async function logEmail(conn, entry) {
  */
 export async function sendBrandedMail(transporter, {
     conn, from, to, subject, text, html, type, replyTo = CONTACT_EMAIL, unsubscribeUrl, preheader, clientEmail, source,
+    noReply = isNoReplyType(type),
 }) {
     const headers = {
         'X-Entity-Ref-ID': `${type || 'generic'}-${Date.now()}`,
@@ -224,7 +228,7 @@ export async function sendBrandedMail(transporter, {
     const plainText = text || htmlToText(html);
     try {
         const info = await transporter.sendMail({
-            from: brandedFrom(from),
+            from: brandedFrom(from, { noReply }),
             to,
             subject,
             text: `${plainText}${textFooter(unsubscribeUrl)}`,
