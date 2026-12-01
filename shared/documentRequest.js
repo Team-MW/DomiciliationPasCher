@@ -20,7 +20,7 @@ export function computeMissingDocuments(requested, { extra = {}, documents = [] 
     return (requested || []).filter((doc) => {
         if (doc === 'kbis') return !hasKbis;
         // La carte « Projet Statut » de l'espace client accepte « Statuts ou extrait KBIS » : un Kbis vaut statuts.
-        if (doc === 'statuts') return !(hasDoc(documents, /statut/i) || hasKbis);
+        if (doc === 'statuts') return !(Boolean(extra.statutsUrl) || hasDoc(documents, /statut/i) || hasKbis);
         return false;
     });
 }

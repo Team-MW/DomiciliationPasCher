@@ -12,7 +12,19 @@ const SIGNUP_DOCUMENTS = [
     ['pieceIdentiteUrl', "Pièce d'identité (recto)"],
     ['pieceIdentiteVersoUrl', "Pièce d'identité (verso)"],
     ['justificatifDomicileUrl', 'Justificatif de domicile'],
+    ['statutsUrl', 'Statuts'],
 ];
+
+/** Pièces de l'inscription : liste (clé, libellé, url) — justificatifs de domicile multiples compris. */
+export function signupDocumentEntries(extra = {}) {
+    const entries = [];
+    for (const [urlKey, label] of SIGNUP_DOCUMENTS) entries.push([urlKey, label, extra?.[urlKey]]);
+    const more = Array.isArray(extra?.justificatifDomicileUrls) ? extra.justificatifDomicileUrls : [];
+    more.forEach((url, i) => {
+        if (url && url !== extra?.justificatifDomicileUrl) entries.push([`justificatifDomicileUrls[${i}]`, `Justificatif de domicile (${i + 1})`, url]);
+    });
+    return entries;
+}
 
 /** Type MIME d'une pièce : préfixe data:… sinon extension du lien (jamais « image/png » par défaut pour un PDF). */
 export function mimeOfDocumentUrl(url) {
@@ -748,8 +760,7 @@ export function createDataService({
          */
         async addSignupDocuments(clientId, extra = {}) {
             let added = 0;
-            for (const [urlKey, label] of SIGNUP_DOCUMENTS) {
-                const url = extra?.[urlKey];
+            for (const [, label, url] of signupDocumentEntries(extra)) {
                 if (typeof url !== 'string' || !url || url.startsWith('#') || !isTrustedDocumentUrl(url)) continue;
                 const known = await conn.execute('SELECT id FROM documents WHERE clientId = ? AND url = ? LIMIT 1', [clientId, url]);
                 if (known?.rows?.length) continue;

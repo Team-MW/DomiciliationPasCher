@@ -29,6 +29,21 @@ describe('Inscription : les pièces déposées apparaissent dans « Mes document
         expect(new Set(inserted.map((d) => d.clientId)).size).toBe(1);
     });
 
+    it('plusieurs justificatifs de domicile et des statuts déposés à l’inscription arrivent tous dans « Mes documents »', async () => {
+        const extra = {
+            prenom: 'Ada', nom: 'L', ...URLS,
+            justificatifDomicileUrls: [URLS.justificatifDomicileUrl, 'https://res.cloudinary.com/demo/image/upload/hebergeur-id.png', 'https://res.cloudinary.com/demo/image/upload/attestation.pdf'],
+            statutsUrl: 'https://res.cloudinary.com/demo/image/upload/statuts.pdf',
+        };
+        const { conn, inserted } = makeConn({ extra });
+        await createDataService({ conn, sendEmail: async () => {} }).traiterDemande('d1');
+        expect(inserted.map((d) => d.name)).toEqual([
+            "Pièce d'identité (recto)", "Pièce d'identité (verso)", 'Justificatif de domicile', 'Statuts',
+            'Justificatif de domicile (2)', 'Justificatif de domicile (3)',
+        ]);
+        expect(inserted.find((d) => d.name === 'Statuts').type).toBe('application/pdf');
+    });
+
     it('les noms sont reconnus par la liste de vérification de l’espace client (identité / domicile)', () => {
         expect(/identit|séjour|passeport|cni/i.test("Pièce d'identité (recto)")).toBe(true);
         expect(/domicile|justificatif/i.test('Justificatif de domicile')).toBe(true);

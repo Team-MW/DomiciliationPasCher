@@ -7,7 +7,7 @@ import { sendSouscriptionLeadEmail } from '../../utils/emailService';
 import usePageMeta from '../../components/Seo/usePageMeta';
 import { PLAN_CATALOG, annualHt, planAmountTtc, EXTRA_FEES_HT } from '../../data/plans';
 import { DOMICILIATION_ADDRESS_ONE_LINE, AGREMENT_NUMBER } from '../../../shared/company.js';
-import { NO_DOCUMENT_FILES, REQUIRED_DOCUMENTS, missingDocumentErrors } from './souscriptionDocuments.js';
+import { NO_DOCUMENT_FILES, REQUIRED_DOCUMENTS, OPTIONAL_DOCUMENTS, STATUTS_HELP_EMAIL, missingDocumentErrors } from './souscriptionDocuments.js';
 import { normalizeFrenchPhone, isValidFrenchPhone } from './souscriptionPhone.js';
 import { resolvePlanId } from '../../../shared/plans.js';
 import { useCurrentLang } from '../../i18n/LanguageContext';
@@ -259,7 +259,7 @@ export default function Souscription() {
             if (!/\S+@\S+\.\S+/.test(email)) return;
             const { key, token } = leadTokenFor(email);
             const draft = Object.fromEntries(Object.entries(data).filter(([k, v]) =>
-                !k.endsWith('File') && !(typeof v === 'string' && v.length > 2000)));
+                !k.endsWith('File') && !k.endsWith('Files') && !(typeof v === 'string' && v.length > 2000)));
             const saved = await adminDataService.saveSouscriptionLead({
                 email,
                 token,
@@ -291,9 +291,7 @@ export default function Souscription() {
     useEffect(() => {
         try {
             const toSave = { ...data };
-            delete toSave.pieceIdentiteFile;
-            delete toSave.pieceIdentiteVersoFile;
-            delete toSave.justificatifDomicileFile;
+            for (const doc of [...REQUIRED_DOCUMENTS, ...OPTIONAL_DOCUMENTS]) delete toSave[doc.file];
             localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
         } catch { /* stockage indisponible : on ignore */ }
     }, [data]);
@@ -1078,31 +1076,33 @@ export default function Souscription() {
                                     {errors.pieceIdentiteVerso && <div className="field-error">{errors.pieceIdentiteVerso}</div>}
                                 </div>
 
-                                {/* Justificatif de domicile */}
+                                {/* Justificatif de domicile : plusieurs fichiers possibles */}
                                 <div className="sous-field sous-field-full doc-upload-field">
                                     <label className="sous-label">Justificatif de domicile (de moins de 3 mois) *</label>
-                                    <label className={`doc-upload-btn ${errors.justificatifDomicile ? 'error' : ''} ${data.justificatifDomicile ? 'uploaded' : ''}`}>
-                                        <input 
-                                            type="file" 
+                                    <label className={`doc-upload-btn ${errors.justificatifDomicile ? 'error' : ''} ${data.justificatifDomicileNames?.length ? 'uploaded' : ''}`}>
+                                        <input
+                                            type="file"
                                             accept="image/*,.pdf"
+                                            multiple
                                             style={{ display: 'none' }}
                                             onChange={e => {
-                                                const file = e.target.files[0];
-                                                if (file) {
-                                                    set('justificatifDomicileFile', file);
-                                                    set('justificatifDomicile', file.name);
-                                                }
-                                            }} 
+                                                const picked = Array.from(e.target.files || []);
+                                                if (!picked.length) return;
+                                                const files = [...(data.justificatifDomicileFiles || []), ...picked];
+                                                set('justificatifDomicileFiles', files);
+                                                set('justificatifDomicileNames', files.map(f => f.name));
+                                                e.target.value = '';
+                                            }}
                                         />
                                         <div className="doc-upload-inner">
-                                            {data.justificatifDomicile ? (
+                                            {data.justificatifDomicileNames?.length ? (
                                                 <>
                                                     <div className="doc-upload-icon doc-upload-icon--done">
                                                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="20 6 9 17 4 12"/></svg>
                                                     </div>
                                                     <div className="doc-upload-text">
-                                                        <span className="doc-upload-title" style={{color:'#10B981'}}>Fichier chargé ✓</span>
-                                                        <span className="doc-upload-sub">{data.justificatifDomicile}</span>
+                                                        <span className="doc-upload-title" style={{color:'#10B981'}}>{data.justificatifDomicileNames.length} fichier{data.justificatifDomicileNames.length > 1 ? 's' : ''} chargé{data.justificatifDomicileNames.length > 1 ? 's' : ''} ✓</span>
+                                                        <span className="doc-upload-sub">Cliquez pour ajouter un autre document</span>
                                                     </div>
                                                 </>
                                             ) : (
@@ -1111,14 +1111,78 @@ export default function Souscription() {
                                                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
                                                     </div>
                                                     <div className="doc-upload-text">
-                                                        <span className="doc-upload-title">Charger le justificatif</span>
-                                                        <span className="doc-upload-sub">Facture EDF, quittance de loyer... JPG, PNG ou PDF</span>
+                                                        <span className="doc-upload-title">Charger le ou les justificatifs</span>
+                                                        <span className="doc-upload-sub">Facture EDF, quittance de loyer... JPG, PNG ou PDF — plusieurs fichiers possibles</span>
                                                     </div>
                                                 </>
                                             )}
                                         </div>
                                     </label>
+                                    {data.justificatifDomicileNames?.length > 0 && (
+                                        <ul className="doc-file-list">
+                                            {data.justificatifDomicileNames.map((name, i) => (
+                                                <li key={`${name}-${i}`}>
+                                                    <span>{name}</span>
+                                                    <button type="button" aria-label={`Retirer ${name}`} onClick={() => {
+                                                        const files = (data.justificatifDomicileFiles || []).filter((_, j) => j !== i);
+                                                        set('justificatifDomicileFiles', files);
+                                                        set('justificatifDomicileNames', files.map(f => f.name));
+                                                    }}>×</button>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                    <div className="field-hint">Hébergé chez un tiers ? Joignez l’attestation d’hébergement, la pièce d’identité de l’hébergeur et sa facture.</div>
                                     {errors.justificatifDomicile && <div className="field-error">{errors.justificatifDomicile}</div>}
+                                </div>
+
+                                {/* Statuts de l'entreprise : facultatifs à l'inscription */}
+                                <div className="sous-field sous-field-full doc-upload-field">
+                                    <label className="sous-label">Statuts de l’entreprise {data.typeProjet === 'creation' ? '(projet de statuts, facultatif)' : '(facultatif)'}</label>
+                                    <label className={`doc-upload-btn ${data.statuts ? 'uploaded' : ''}`}>
+                                        <input
+                                            type="file"
+                                            accept="image/*,.pdf"
+                                            style={{ display: 'none' }}
+                                            onChange={e => {
+                                                const file = e.target.files[0];
+                                                if (file) {
+                                                    set('statutsFile', file);
+                                                    set('statuts', file.name);
+                                                }
+                                            }}
+                                        />
+                                        <div className="doc-upload-inner">
+                                            {data.statuts ? (
+                                                <>
+                                                    <div className="doc-upload-icon doc-upload-icon--done">
+                                                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="20 6 9 17 4 12"/></svg>
+                                                    </div>
+                                                    <div className="doc-upload-text">
+                                                        <span className="doc-upload-title" style={{color:'#10B981'}}>Fichier chargé ✓</span>
+                                                        <span className="doc-upload-sub">{data.statuts}</span>
+                                                    </div>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <div className="doc-upload-icon">
+                                                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
+                                                    </div>
+                                                    <div className="doc-upload-text">
+                                                        <span className="doc-upload-title">Charger les statuts</span>
+                                                        <span className="doc-upload-sub">PDF, JPG ou PNG — vous pourrez aussi les envoyer plus tard depuis votre espace client</span>
+                                                    </div>
+                                                </>
+                                            )}
+                                        </div>
+                                    </label>
+                                    {data.statuts && (
+                                        <button type="button" className="doc-file-remove" onClick={() => { set('statutsFile', null); set('statuts', ''); }}>Retirer le fichier</button>
+                                    )}
+                                    <div className="field-hint doc-help">
+                                        Besoin d’aide dans l’édition des statuts ? Contactez-nous par mail&nbsp;:
+                                        {' '}<a href={`mailto:${STATUTS_HELP_EMAIL}?subject=${encodeURIComponent('Aide pour la rédaction de mes statuts')}`}>{STATUTS_HELP_EMAIL}</a>
+                                    </div>
                                 </div>
 
                             </div>
@@ -1129,8 +1193,8 @@ export default function Souscription() {
                                     <div className="dic-title">Pourquoi ces documents ?</div>
                                     <div className="dic-text">
                                         La loi oblige tout domiciliataire à vérifier l’identité et l’adresse du dirigeant
-                                        (Code de commerce et lutte anti-blanchiment). Le Kbis et les statuts pourront être
-                                        ajoutés plus tard depuis votre espace client.
+                                        (Code de commerce et lutte anti-blanchiment). Le Kbis, et les statuts si vous ne les
+                                        avez pas encore, pourront être ajoutés plus tard depuis votre espace client.
                                     </div>
                                 </div>
                             </div>
@@ -1265,11 +1329,15 @@ export default function Souscription() {
                                             };
                                             let pieceUrl;
                                             let pieceVersoUrl;
-                                            let justificatifUrl;
+                                            const justificatifUrls = [];
+                                            let statutsUrl = null;
                                             try {
                                                 pieceUrl = await uploadDocument(data.pieceIdentiteFile, REQUIRED_DOCUMENTS[0].label);
                                                 pieceVersoUrl = await uploadDocument(data.pieceIdentiteVersoFile, REQUIRED_DOCUMENTS[1].label);
-                                                justificatifUrl = await uploadDocument(data.justificatifDomicileFile, REQUIRED_DOCUMENTS[2].label);
+                                                for (const f of data.justificatifDomicileFiles || []) {
+                                                    justificatifUrls.push(await uploadDocument(f, REQUIRED_DOCUMENTS[2].label));
+                                                }
+                                                if (data.statutsFile) statutsUrl = await uploadDocument(data.statutsFile, OPTIONAL_DOCUMENTS[0].label);
                                             } catch (uploadErr) {
                                                 // Aucun dossier créé, aucun paiement lancé : le client réessaie.
                                                 setPayError(uploadErr.message);
@@ -1281,16 +1349,18 @@ export default function Souscription() {
                                                 ...data,
                                                 pieceIdentiteUrl: pieceUrl,
                                                 pieceIdentiteVersoUrl: pieceVersoUrl,
-                                                justificatifDomicileUrl: justificatifUrl,
+                                                // 1er justificatif dans la clé historique (fiche admin, contrôles), tous dans la liste.
+                                                justificatifDomicileUrl: justificatifUrls[0],
+                                                justificatifDomicileUrls: justificatifUrls,
+                                                justificatifDomicile: (data.justificatifDomicileNames || []).join(', '),
+                                                ...(statutsUrl ? { statutsUrl } : {}),
                                                 adressePerso,
                                                 adresseComplete: adressePerso,
                                                 // « À mon domicile » : l'adresse personnelle est reprise telle quelle dans le dossier (R123-168).
                                                 ...(data[CQ.accountingLocation] === 'domicile' ? { [CQ.accountingAddress]: adressePerso } : {}),
                                                 date: new Date().toLocaleDateString('fr-FR')
                                             };
-                                            delete finalData.pieceIdentiteFile;
-                                            delete finalData.pieceIdentiteVersoFile;
-                                            delete finalData.justificatifDomicileFile;
+                                            for (const doc of [...REQUIRED_DOCUMENTS, ...OPTIONAL_DOCUMENTS]) delete finalData[doc.file];
 
                                             const demande = await adminDataService.addDemande({
                                                 clientName: `${data.prenom} ${data.nom} - 📞 ${data.telephone}`,

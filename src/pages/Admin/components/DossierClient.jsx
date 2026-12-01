@@ -973,7 +973,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                         </div>
 
                         {/* ── DOCUMENTS JUSTIFICATIFS ─────────────────────── */}
-                        {(extra?.pieceIdentiteUrl || extra?.justificatifDomicileUrl || extra?.kbisUrl || extra?.contractSignedUrl || extra?.procurationSignedUrl) && (
+                        {(extra?.pieceIdentiteUrl || extra?.justificatifDomicileUrl || extra?.statutsUrl || extra?.kbisUrl || extra?.contractSignedUrl || extra?.procurationSignedUrl) && (
                             <div style={{
                                 borderRadius: '20px', overflow: 'hidden', marginBottom: '24px',
                                 background: 'white',
@@ -1039,6 +1039,20 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                             }}
                                         >
                                             <Icons.Eye style={{ width: '16px', height: '16px', marginRight: '6px' }} /> Voir le Justificatif de domicile
+                                        </a>
+                                    )}
+                                    {(Array.isArray(extra?.justificatifDomicileUrls) ? extra.justificatifDomicileUrls : []).map((url, i) => (
+                                        (url && url !== extra?.justificatifDomicileUrl && !url.startsWith('data:')) ? (
+                                            <a key={url} href={url} target="_blank" rel="noopener noreferrer"
+                                                style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '9px 16px', borderRadius: '8px', textDecoration: 'none', background: '#f1f5f9', border: '1px solid #cbd5e1', color: '#334155', fontWeight: 600, fontSize: '13px' }}>
+                                                <Icons.Eye style={{ width: '16px', height: '16px', marginRight: '6px' }} /> Justificatif de domicile ({i + 1})
+                                            </a>
+                                        ) : null
+                                    ))}
+                                    {extra?.statutsUrl && !String(extra.statutsUrl).startsWith('data:') && (
+                                        <a href={extra.statutsUrl} target="_blank" rel="noopener noreferrer"
+                                            style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '9px 16px', borderRadius: '8px', textDecoration: 'none', background: '#f1f5f9', border: '1px solid #cbd5e1', color: '#334155', fontWeight: 600, fontSize: '13px' }}>
+                                            <Icons.Eye style={{ width: '16px', height: '16px', marginRight: '6px' }} /> Voir les Statuts
                                         </a>
                                     )}
                                     {extra?.kbisUrl && (

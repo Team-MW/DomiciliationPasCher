@@ -145,7 +145,7 @@ async function checkSubscriptionFunnel(browser, base) {
         ville: 'Toulouse (31)', offre: 'notification', frequence: 'mensuel', cgv: true,
         adresse: '1 rue Test', complement: '', codePostal: '31000', villePerso: 'Toulouse', pays: 'France',
         docsComptablesLieu: 'domicile', lieuxActivite: ['en_ligne'], // questions légales R123-168
-        pieceIdentiteRecto: 'cni.pdf', pieceIdentiteVerso: 'cni.pdf', justificatifDomicile: 'edf.pdf', // noms restaurés SANS fichiers
+        pieceIdentiteRecto: 'cni.pdf', pieceIdentiteVerso: 'cni.pdf', justificatifDomicileNames: ['edf.pdf'], // noms restaurés SANS fichiers
     };
     const context = await browser.newContext({ viewport: VIEWPORTS[0], locale: 'fr-FR' });
     await context.addInitScript((d) => {

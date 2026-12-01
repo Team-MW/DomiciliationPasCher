@@ -107,21 +107,25 @@ describe('Onboarding Documents Upload Flow inside Souscription', () => {
         expect(screen.getByText('Vos justificatifs')).toBeDefined();
 
         const fileInputsRaw = document.querySelectorAll('input[type="file"]');
-        expect(fileInputsRaw.length).toBe(3);
+        expect(fileInputsRaw.length).toBe(4); // recto, verso, justificatif(s) de domicile, statuts (facultatif)
+        expect(fileInputsRaw[2].multiple).toBe(true);
 
         const idRecto = new File(['%PDF-1.4...'], 'identity.pdf', { type: 'application/pdf' });
         const idVerso = new File([''], 'identity-verso.png', { type: 'image/png' });
         const addressFile = new File([''], 'address.png', { type: 'image/png' });
+        const hostId = new File([''], 'hebergeur-id.png', { type: 'image/png' });
 
         await act(async () => {
             fireEvent.change(fileInputsRaw[0], { target: { files: [idRecto] } });
             fireEvent.change(fileInputsRaw[1], { target: { files: [idVerso] } });
-            fireEvent.change(fileInputsRaw[2], { target: { files: [addressFile] } });
+            fireEvent.change(fileInputsRaw[2], { target: { files: [addressFile, hostId] } });
         });
 
         expect(screen.getByText('identity.pdf')).toBeDefined();
         expect(screen.getByText('identity-verso.png')).toBeDefined();
         expect(screen.getByText('address.png')).toBeDefined();
+        expect(screen.getByText('hebergeur-id.png')).toBeDefined();
+        expect(screen.getByText(/Besoin d’aide dans l’édition des statuts/)).toBeDefined();
 
         fireEvent.click(screen.getByText('Suivant'));
 
@@ -137,7 +141,7 @@ describe('Onboarding Documents Upload Flow inside Souscription', () => {
 
         expect(mockConvertPdfToPng).toHaveBeenCalledTimes(1);
         expect(mockConvertPdfToPng).toHaveBeenCalledWith(idRecto);
-        expect(mockUploadFile).toHaveBeenCalledTimes(3);
+        expect(mockUploadFile).toHaveBeenCalledTimes(4) // recto, verso, 2 justificatifs de domicile;
 
         expect(mockAddDemande).toHaveBeenCalledTimes(1);
         expect(mockAddDemande).toHaveBeenCalledWith(expect.objectContaining({
@@ -151,6 +155,7 @@ describe('Onboarding Documents Upload Flow inside Souscription', () => {
                 prenom: 'John',
                 pieceIdentiteUrl: 'https://cloudinary.com/test-file.png',
                 justificatifDomicileUrl: 'https://cloudinary.com/test-file.png',
+                justificatifDomicileUrls: ['https://cloudinary.com/test-file.png', 'https://cloudinary.com/test-file.png'],
                 docsComptablesLieu: 'expert_comptable',
                 docsComptablesCabinet: 'Cabinet Test',
                 docsComptablesAdresse: '1 rue des Comptes, 31000 Toulouse',

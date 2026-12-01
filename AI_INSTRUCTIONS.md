@@ -553,6 +553,10 @@ Leçons à garder :
   echec_paiement/impayé en actif. Tant que la date n'est pas passée : `resolveClientStatusFromStripe` ignore les échecs
   Stripe, le cron impayés saute le client (`coveredOutsideStripe`), fiche admin = Stripe + saisies manuelles fusionnées,
   espace client montre « Règlement reçu — Virement bancaire ». L'abonnement Stripe en échec reste à annuler dans Stripe.
+- **01/12 — pièces du tunnel** : justificatif de domicile = PLUSIEURS fichiers (`justificatifDomicileFiles`/`Names` dans
+  le formulaire ; `justificatifDomicileUrls` + `justificatifDomicileUrl` (= 1er) dans extra_info) ; statuts facultatifs
+  (`statutsFile`/`statuts` → `statutsUrl`) avec le message « Besoin d'aide dans l'édition des statuts ? … ».
+  `signupDocumentEntries` (data-service) verse tout dans « Mes documents » ; `computeMissingDocuments` tient compte de `statutsUrl`.
 - **30/11 — arrêt des prélèvements depuis le poste** : `node scripts/maintenance/stripe-stop-billing.mjs <email|cus_…> [--go]`
   (aperçu sans --go ; `--list` = abonnements facturables). Clé restreinte Stripe dans `.env.stripe-admin.local`
   (`STRIPE_ADMIN_KEY=rk_live_…`, ignoré par git : Customers lecture, Subscriptions écriture, Invoices écriture).
