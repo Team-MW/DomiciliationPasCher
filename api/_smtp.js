@@ -28,8 +28,13 @@ export function getSmtpConfig() {
 }
 
 /** Retourne un transporteur nodemailer, ou null si le SMTP n'est pas configuré.
- *  Configuration actuelle : Gmail (smtp.gmail.com:465, mot de passe d'application Google).
- *  SMTP_FROM doit être l'adresse Gmail elle-même : Gmail réécrit tout autre expéditeur.
+ *
+ *  Expéditeur « no-reply » (noreply@domiciliation-pas-cher.com) : possible UNIQUEMENT en envoyant par le SMTP du
+ *  domaine, c'est-à-dire Infomaniak (mail.infomaniak.com:465, boîte noreply@…). Le DNS du domaine (vérifié le
+ *  01/12/2026) n'autorise que Infomaniak (SPF `include:spf.infomaniak.ch -all`) et le DMARC est en `p=reject` :
+ *  un From @domiciliation-pas-cher.com envoyé via Gmail serait rejeté par les boîtes des clients.
+ *  Avec Gmail (smtp.gmail.com), SMTP_FROM doit rester l'adresse Gmail elle-même.
+ *  Les réponses des clients vont toujours à CONTACT_EMAIL (Reply-To posé dans sendBrandedMail / _email-core).
  */
 export function getTransporter() {
     const config = getSmtpConfig();
