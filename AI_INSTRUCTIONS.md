@@ -8,7 +8,7 @@ Ce fichier est **vivant** : à la fin de chaque intervention, mets à jour la se
 une ligne au [Journal des leçons](#journal-des-leçons) si tu as découvert un piège. Une instruction
 devenue fausse est pire qu'une instruction absente : corrige-la ou supprime-la.
 
----
+---dd
 
 ## 1. Règles absolues
 
