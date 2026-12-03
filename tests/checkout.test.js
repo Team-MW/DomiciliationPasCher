@@ -1,4 +1,6 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
+// Réservation : date toujours à venir (une date fixe faisait échouer le test une fois passée).
+const FUTURE_DATE = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
 import handler, { withCheckoutSessionId } from '../api/checkout.js';
 import Stripe from 'stripe';
 
@@ -179,7 +181,7 @@ describe('Checkout API Handler (api/checkout.js)', () => {
                 quantity: 1,
             }],
             mode: 'subscription',
-            allow_promotion_codes: false, // Confort : pas de code promo (BIENVENUE = Essentiel mensuel uniquement)
+            allow_promotion_codes: true, // codes promo acceptés sur toutes les formules (03/12/2026)
             payment_method_collection: 'always',
             success_url: 'http://localhost/success?session_id={CHECKOUT_SESSION_ID}',
             cancel_url: 'http://localhost/cancel',
@@ -214,7 +216,7 @@ describe('Checkout API Handler (api/checkout.js)', () => {
         expect(stripeMocks.sessionsCreate).toHaveBeenCalledWith(expect.objectContaining({
             customer: 'cus_new999',
             mode: 'subscription',
-            allow_promotion_codes: false,
+            allow_promotion_codes: true,
             line_items: [{
                 price_data: {
                     currency: 'eur',
@@ -268,7 +270,7 @@ describe('Checkout API Handler (api/checkout.js)', () => {
             type: 'meeting_booking',
             meeting_type: 'Salle de réunion (6-8 pers)',
             duration: 'Matinée (9h-12h)',
-            date: '2026-12-01',
+            date: FUTURE_DATE,
             city: 'Toulouse',
         },
         ...overrides,
@@ -306,7 +308,7 @@ describe('Checkout API Handler (api/checkout.js)', () => {
             customer: 'cus_jean',
             success_url: 'http://localhost/app/espace-client?tab=meeting&booking_success=true&session_id={CHECKOUT_SESSION_ID}',
             cancel_url: 'http://localhost/app/espace-client?tab=meeting&booking_cancel=true',
-            metadata: expect.objectContaining({ client_id: 'cli_42', type: 'meeting_booking', date: '2026-12-01' }),
+            metadata: expect.objectContaining({ client_id: 'cli_42', type: 'meeting_booking', date: FUTURE_DATE }),
             payment_intent_data: expect.objectContaining({
                 metadata: expect.objectContaining({ type: 'meeting_booking' }),
             }),
@@ -330,7 +332,7 @@ describe('Checkout API Handler (api/checkout.js)', () => {
     });
 });
 
-describe('Code promo BIENVENUE (Essentiel en mensuel uniquement)', () => {
+describe('Codes promo (toutes les formules, mensuel et annuel)', () => {
     let stripeMocks;
     const res = () => ({ status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() });
     const BIENVENUE = { id: 'promo_1', code: 'BIENVENUE', coupon: { percent_off: 100, duration: 'once' } };
@@ -359,10 +361,10 @@ describe('Code promo BIENVENUE (Essentiel en mensuel uniquement)', () => {
         expect(r.json).toHaveBeenCalledWith({ valid: true, code: 'BIENVENUE', label: '1er mois : 0 €', percentOff: 100, firstMonthOnly: true });
     });
 
-    test.each([['scan-plus', 'month'], ['physique', 'month'], ['essentiel', 'year'], ['essentiel', 'annuel']])('refusé sur %s / %s avec le message du cahier des charges', async (planId, interval) => {
-        const r = await call({ action: 'checkPromo', code: 'BIENVENUE', planId, interval });
-        expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ valid: false, message: 'Le code BIENVENUE est réservé à la formule Essentiel en mensuel.' }));
-        expect(stripeMocks.promoList).not.toHaveBeenCalled();
+    test.each([['scan-plus', 'month', '1er mois : 0 €'], ['physique', 'month', '1er mois : 0 €'], ['essentiel', 'year', '1re année : 0 €']])('accepté sur %s / %s → « %s »', async (planId, interval, label) => {
+        stripeMocks.promoList.mockResolvedValue({ data: [BIENVENUE] });
+        const r = await call({ action: 'checkPromo', code: 'BIENVENUE', planId, interval, email: 'new@x.fr' });
+        expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ valid: true, label }));
     });
 
     test('code inconnu ou désactivé dans Stripe : refusé', async () => {
@@ -371,8 +373,8 @@ describe('Code promo BIENVENUE (Essentiel en mensuel uniquement)', () => {
         expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ valid: false, message: 'Ce code promo n’existe pas ou n’est plus valable.' }));
     });
 
-    test('déjà client (abonnement passé) : une seule fois par client', async () => {
-        stripeMocks.promoList.mockResolvedValue({ data: [BIENVENUE] });
+    test('déjà client (abonnement passé) : refusé seulement si le code est « première transaction » dans Stripe', async () => {
+        stripeMocks.promoList.mockResolvedValue({ data: [{ ...BIENVENUE, restrictions: { first_time_transaction: true } }] });
         stripeMocks.list.mockResolvedValue({ data: [{ id: 'cus_old' }] });
         stripeMocks.subsList.mockResolvedValue({ data: [{ id: 'sub_old' }] });
         const r = await call({ action: 'checkPromo', code: 'BIENVENUE', planId: 'essentiel', interval: 'month', email: 'old@x.fr' });
@@ -397,10 +399,18 @@ describe('Code promo BIENVENUE (Essentiel en mensuel uniquement)', () => {
         expect(opts.discounts).toBeUndefined();
     });
 
-    test('paiement Confort avec BIENVENUE forcé par le navigateur : refusé, aucune session', async () => {
-        const r = await call({ interval: 'month', promoCode: 'BIENVENUE', metadata: { demande_id: 'req_scan' } });
+    test('paiement Confort avec un code inexistant forcé par le navigateur : refusé, aucune session', async () => {
+        stripeMocks.promoList.mockResolvedValue({ data: [] });
+        const r = await call({ interval: 'month', promoCode: 'FAUXCODE', metadata: { demande_id: 'req_scan' } });
         expect(r.status).toHaveBeenCalledWith(400);
         expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'PROMO_INVALID' }));
         expect(stripeMocks.sessionsCreate).not.toHaveBeenCalled();
+    });
+
+    test('paiement Confort avec un code valide : remise appliquée', async () => {
+        stripeMocks.promoList.mockResolvedValue({ data: [BIENVENUE] });
+        const r = await call({ interval: 'month', promoCode: 'BIENVENUE', metadata: { demande_id: 'req_scan' } });
+        expect(r.status).toHaveBeenCalledWith(200);
+        expect(stripeMocks.sessionsCreate.mock.calls[0][0].discounts).toEqual([{ promotion_code: 'promo_1' }]);
     });
 });

@@ -553,6 +553,10 @@ Leçons à garder :
   echec_paiement/impayé en actif. Tant que la date n'est pas passée : `resolveClientStatusFromStripe` ignore les échecs
   Stripe, le cron impayés saute le client (`coveredOutsideStripe`), fiche admin = Stripe + saisies manuelles fusionnées,
   espace client montre « Règlement reçu — Virement bancaire ». L'abonnement Stripe en échec reste à annuler dans Stripe.
+- **03/12 — codes promo sur toutes les formules** (mensuel et annuel ; avant : Essentiel mensuel seulement).
+  `isPromoEligible` = formule du catalogue + intervalle valide ; la remise, sa durée et la restriction « première
+  souscription » (`restrictions.first_time_transaction`) sont celles du code dans Stripe. `promoSummary(code, interval)`
+  adapte le libellé (1er mois / 1re année / pendant N mois). Les coupons doivent s'appliquer à tous les produits dans Stripe.
 - **01/12 — expéditeur « ne pas répondre »** : toujours Gmail (adresse inchangée, Gmail réécrit toute autre adresse) ;
   seul le NOM change : `Domiciliation Pas Cher (ne pas répondre)` pour les emails automatiques, nom normal pour les
   alertes internes et les types `replyable` (review_request, souscription_reminder, domicile_terminated :

@@ -212,11 +212,11 @@ describe('3. Demande publique et session Checkout : montant toujours recalculé 
         expect(s.allow_promotion_codes).toBe(true);
     });
 
-    it('checkout annuel : 276,48 € TTC pour Confort, sans code promo', async () => {
+    it('checkout annuel : 276,48 € TTC pour Confort, code promo possible', async () => {
         const { result } = await data(null, 'addDemande', { clientName: 'J', email: 'j@test.fr', plan: 'Confort', extra_info: FUNNEL('j@test.fr', { offre: 'scan', frequence: 'annuel' }) });
         await api(checkout, { body: { interval: 'month', metadata: { demande_id: result.id } } });
         expect(ext.created[0].line_items[0].price_data).toMatchObject({ unit_amount: 27648, recurring: { interval: 'year' } });
-        expect(ext.created[0].allow_promotion_codes).toBe(false);
+        expect(ext.created[0].allow_promotion_codes).toBe(true);
     });
 
     it('checkout refusé pour une demande déjà payée ou inexistante', async () => {

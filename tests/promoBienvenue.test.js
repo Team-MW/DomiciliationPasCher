@@ -6,11 +6,13 @@ import { promoSummary, isPromoEligible, normalizePromoCode } from '../api/checko
 const { fulfillCheckoutSession } = await import('../api/_checkout-fulfillment.js');
 
 describe('BIENVENUE : règles et libellés', () => {
-    it('éligible uniquement Essentiel mensuel', () => {
+    it('éligible sur toutes les formules, mensuel et annuel (demande client du 03/12/2026)', () => {
         expect(isPromoEligible('essentiel', 'month')).toBe(true);
-        expect(isPromoEligible('essentiel', 'year')).toBe(false);
-        expect(isPromoEligible('scan-plus', 'month')).toBe(false);
-        expect(isPromoEligible('physique', 'month')).toBe(false);
+        expect(isPromoEligible('essentiel', 'year')).toBe(true);
+        expect(isPromoEligible('scan-plus', 'month')).toBe(true);
+        expect(isPromoEligible('physique', 'year')).toBe(true);
+        expect(isPromoEligible('inconnu', 'month')).toBe(false);
+        expect(isPromoEligible('essentiel', 'week')).toBe(false);
     });
     it('code normalisé, saisie farfelue rejetée', () => {
         expect(normalizePromoCode(' bienvenue ')).toBe('BIENVENUE');
@@ -21,13 +23,35 @@ describe('BIENVENUE : règles et libellés', () => {
         expect(promoSummary({ coupon: { percent_off: 100, duration: 'once' } }).label).toBe('1er mois : 0 €');
         expect(promoSummary({ promotion: { coupon: { percent_off: 100, duration: 'once' } } }).label).toBe('1er mois : 0 €');
         expect(promoSummary({ coupon: { percent_off: 10, duration: 'forever' } }).label).toBe('-10 %');
+        // Annuel et durées Stripe : libellés adaptés.
+        expect(promoSummary({ coupon: { percent_off: 100, duration: 'once' } }, 'year').label).toBe('1re année : 0 €');
+        expect(promoSummary({ coupon: { percent_off: 15, duration: 'once' } }, 'year').label).toBe('-15 % sur la 1re année');
+        expect(promoSummary({ coupon: { percent_off: 10, duration: 'repeating', duration_in_months: 3 } }).label).toBe('-10 % pendant 3 mois');
+        expect(promoSummary({ coupon: { amount_off: 500, duration: 'once' } }).label).toBe('-5,00 € sur le 1er mois');
+    });
+
+    it('checkPromo : Confort annuel accepté ; « première souscription » seulement si Stripe le restreint', async () => {
+        const { checkPromo } = await import('../api/checkout.js');
+        const promo = (restrictions) => ({ id: 'promo_1', coupon: { percent_off: 20, duration: 'once' }, restrictions });
+        const stripe = (p, hadSub) => ({
+            promotionCodes: { list: vi.fn(async () => ({ data: [p] })) },
+            customers: { list: vi.fn(async () => ({ data: [{ id: 'cus_1' }] })) },
+            subscriptions: { list: vi.fn(async () => ({ data: hadSub ? [{ id: 'sub_1' }] : [] })) },
+        });
+        const ok = await checkPromo(stripe(promo({ first_time_transaction: false }), true), { code: 'TESTADMIN1', planId: 'scan-plus', interval: 'year', email: 'a@b.fr' });
+        expect(ok).toMatchObject({ valid: true, code: 'TESTADMIN1', promotionCodeId: 'promo_1', label: '-20 % sur la 1re année' });
+        const refused = await checkPromo(stripe(promo({ first_time_transaction: true }), true), { code: 'TESTADMIN1', planId: 'physique', interval: 'month', email: 'a@b.fr' });
+        expect(refused.valid).toBe(false);
+        expect(refused.message).toMatch(/première souscription/);
+        const unknown = await checkPromo({ ...stripe(null, false), promotionCodes: { list: vi.fn(async () => ({ data: [] })) } }, { code: 'NOPE', planId: 'essentiel', interval: 'month', email: 'a@b.fr' });
+        expect(unknown.valid).toBe(false);
     });
 });
 
 describe('BIENVENUE : contrat (Annexe 1) et email de relance', () => {
     const current = { grille_tarifaire: '2026-11' };
     it('Annexe 1 : code promo appliqué', () => {
-        expect(describeCurrentPlan({ plan: 'essentiel' }, { ...current, code_promo: 'BIENVENUE' }).promo).toBe('Code BIENVENUE (1er mois offert)');
+        expect(describeCurrentPlan({ plan: 'essentiel' }, { ...current, code_promo: 'BIENVENUE' }).promo).toMatch(/^Code promo BIENVENUE appliqué/);
         expect(describeCurrentPlan({ plan: 'essentiel' }, current).promo).toBe('Aucune');
         expect(describeCurrentPlan({ plan: 'physique' }, { ...current, frequence: 'annuel' }).promo).toBe('Remise annuelle de 20 %');
     });

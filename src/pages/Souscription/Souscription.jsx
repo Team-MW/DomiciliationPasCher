@@ -280,7 +280,7 @@ export default function Souscription() {
     const payLockRef = useRef(false);
     const [payError, setPayError] = useState('');
     const [alreadyPaid, setAlreadyPaid] = useState(false); // dossier déjà payé pour cet email (409)
-    // Code promo (BIENVENUE : 1er mois offert, Essentiel en mensuel uniquement). Vérifié par le serveur.
+    // Code promo : toutes les formules, mensuel et annuel ; la remise est celle définie dans Stripe. Vérifié par le serveur.
     const [promoInput, setPromoInput] = useState('');
     const [promo, setPromo] = useState({ status: 'idle' });
     const [success] = useState(false);

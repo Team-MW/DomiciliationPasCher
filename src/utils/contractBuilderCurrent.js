@@ -26,7 +26,7 @@ export function describeCurrentPlan(clientData, extra) {
     if (isAnnuel) promo = pricing.legacy ? "Tarif annuel d'origine conservé (10 mensualités)" : 'Remise annuelle de 20 %';
     else if (extra?.code_promo) {
         const code = String(extra.code_promo).slice(0, 40);
-        promo = code === 'BIENVENUE' ? 'Code BIENVENUE (1er mois offert)' : `Code ${code}`;
+        promo = `Code promo ${code} appliqué à la souscription (remise selon les conditions du code)`;
     }
     return {
         id: pricing.id,

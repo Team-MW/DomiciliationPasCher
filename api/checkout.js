@@ -73,9 +73,10 @@ export function resolveCheckoutPrice({ planId, interval, metadata = {} }) {
 
 const clip = (value, max = 200) => String(value ?? '').slice(0, max);
 
-/* ── Code promo (BIENVENUE : 1er mois offert, Essentiel en mensuel uniquement, cahier des charges §2/§5) ── */
-export const PROMO_NOT_ELIGIBLE = 'Le code BIENVENUE est réservé à la formule Essentiel en mensuel.';
-export const PROMO_NOT_ELIGIBLE_OTHER = 'Les codes promo sont réservés à la formule Essentiel en mensuel.';
+/* ── Codes promo : toutes les formules, mensuel et annuel (demande client du 03/12/2026 ; avant : Essentiel mensuel
+ *    uniquement). La remise (montant, %, durée, première souscription seulement…) est celle définie dans Stripe. ── */
+export const PROMO_NOT_ELIGIBLE = 'Ce code promo ne s’applique pas aux abonnements.';
+export const PROMO_NOT_ELIGIBLE_OTHER = PROMO_NOT_ELIGIBLE;
 export const PROMO_UNKNOWN = 'Ce code promo n’existe pas ou n’est plus valable.';
 export const PROMO_ALREADY_CUSTOMER = 'Ce code est réservé à une première souscription.';
 
@@ -84,13 +85,13 @@ export function normalizePromoCode(value) {
     return /^[A-Z0-9_-]{2,40}$/.test(code) ? code : '';
 }
 
-/** Seule l'Essentiel en mensuel accepte un code (refusé sur Confort, Premium et tout prix annuel). */
+/** Toute formule du catalogue, en mensuel comme en annuel, accepte un code promo. */
 export function isPromoEligible(planId, interval) {
-    return planId === 'essentiel' && interval === 'month';
+    return Boolean(PLAN_CATALOG[planId]) && (interval === 'month' || interval === 'year');
 }
 
-export function promoNotEligibleMessage(code) {
-    return code === 'BIENVENUE' ? PROMO_NOT_ELIGIBLE : PROMO_NOT_ELIGIBLE_OTHER;
+export function promoNotEligibleMessage() {
+    return PROMO_NOT_ELIGIBLE;
 }
 
 /** Code actif dans Stripe (désactivé dans Stripe = refusé ici aussi). */
@@ -99,19 +100,25 @@ export async function findActivePromotionCode(stripe, code) {
     return list?.data?.[0] || null;
 }
 
-/** Libellé du récapitulatif : « 1er mois : 0 € » pour un coupon 100 % sur un mois. */
-export function promoSummary(promotionCode) {
+/**
+ * Libellé du récapitulatif d'après le coupon Stripe : « 1er mois : 0 € » (100 % une fois en mensuel),
+ * « 1re année : 0 € » (en annuel), « -10 % sur le 1er mois », « -10 % pendant 3 mois », « -5,00 € »…
+ */
+export function promoSummary(promotionCode, interval = 'month') {
     const coupon = promotionCode?.coupon || promotionCode?.promotion?.coupon || {};
     const percent = Number(coupon.percent_off) || 0;
     const amount = Number(coupon.amount_off) || 0;
     const firstMonthOnly = coupon.duration === 'once';
-    if (percent >= 100 && firstMonthOnly) return { label: '1er mois : 0 €', percentOff: 100, firstMonthOnly };
-    if (percent > 0) return { label: `-${percent} %${firstMonthOnly ? ' sur le 1er mois' : ''}`, percentOff: percent, firstMonthOnly };
-    if (amount > 0) return { label: `-${(amount / 100).toFixed(2).replace('.', ',')} €${firstMonthOnly ? ' sur le 1er mois' : ''}`, amountOffCents: amount, firstMonthOnly };
+    const period = interval === 'year' ? { zero: '1re année : 0 €', once: ' sur la 1re année' } : { zero: '1er mois : 0 €', once: ' sur le 1er mois' };
+    const months = Number(coupon.duration_in_months) || 0;
+    const span = firstMonthOnly ? period.once : (coupon.duration === 'repeating' && months > 0 ? ` pendant ${months} mois` : '');
+    if (percent >= 100 && firstMonthOnly) return { label: period.zero, percentOff: 100, firstMonthOnly };
+    if (percent > 0) return { label: `-${percent} %${span}`, percentOff: percent, firstMonthOnly };
+    if (amount > 0) return { label: `-${(amount / 100).toFixed(2).replace('.', ',')} €${span}`, amountOffCents: amount, firstMonthOnly };
     return { label: 'Code promo appliqué', firstMonthOnly };
 }
 
-/** Le client a-t-il déjà eu un abonnement ? (un code de bienvenue ne sert qu'une fois par client) */
+/** Le client a-t-il déjà eu un abonnement ? (codes « première souscription seulement » définis ainsi dans Stripe) */
 async function hadSubscriptionBefore(stripe, email) {
     if (!email) return false;
     const customers = await stripe.customers.list({ email, limit: 3 });
@@ -132,8 +139,11 @@ export async function checkPromo(stripe, { code: rawCode, planId, interval, emai
     if (!isPromoEligible(planId, interval)) return { valid: false, code, message: promoNotEligibleMessage(code) };
     const promotion = await findActivePromotionCode(stripe, code);
     if (!promotion) return { valid: false, code, message: PROMO_UNKNOWN };
-    if (await hadSubscriptionBefore(stripe, email)) return { valid: false, code, message: PROMO_ALREADY_CUSTOMER };
-    return { valid: true, code, promotionCodeId: promotion.id, ...promoSummary(promotion) };
+    // Restriction « première transaction » cochée dans Stripe : refusé aux clients qui ont déjà eu un abonnement.
+    if (promotion.restrictions?.first_time_transaction && await hadSubscriptionBefore(stripe, email)) {
+        return { valid: false, code, message: PROMO_ALREADY_CUSTOMER };
+    }
+    return { valid: true, code, promotionCodeId: promotion.id, ...promoSummary(promotion, interval) };
 }
 
 export default async function handler(req, res) {
@@ -268,7 +278,7 @@ export default async function handler(req, res) {
             payment_method_types: ['card'],
             line_items: [{ price_data: priceData, quantity: 1 }],
             mode: price.mode,
-            // Codes promo : Essentiel en mensuel uniquement (avant : tous les mensuels, Confort et Premium compris).
+            // Codes promo acceptés sur toutes les formules ; champ Stripe masqué si un code est déjà appliqué.
             allow_promotion_codes: promoEligible && !promotionCodeId,
             success_url: withCheckoutSessionId(sameOriginUrl(successUrl, origin, defaultSuccess), origin),
             cancel_url: sameOriginUrl(cancelUrl, origin, `${origin}/souscription`),
