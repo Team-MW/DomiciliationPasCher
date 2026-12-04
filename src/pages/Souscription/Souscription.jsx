@@ -434,7 +434,7 @@ export default function Souscription() {
         setPromo({ status: 'checking' });
         try {
             const result = await checkPromoCode({ code, planId: promoPlanId, interval: data.frequence === 'annuel' ? 'year' : 'month', email: data.email });
-            setPromo(result.valid ? { status: 'valid', code: result.code, label: result.label, key: promoKey } : { status: 'invalid', message: result.message, key: promoKey });
+            setPromo(result.valid ? { status: 'valid', code: result.code, label: result.label, percentOff: result.percentOff, amountOffCents: result.amountOffCents, key: promoKey } : { status: 'invalid', message: result.message, key: promoKey });
         } catch (err) {
             setPromo({ status: 'invalid', message: err.message });
         }
@@ -478,6 +478,14 @@ export default function Souscription() {
     // Annuel = 12 mois − 20 % (contrat de novembre 2026). Le montant réel est recalculé par le serveur.
     const getHT = () => (data.frequence === 'annuel' ? annualHt(currentPlan.ht) : currentPlan.ht);
     const getTTC = () => planAmountTtc(currentPlan.ht, data.frequence === 'annuel' ? 'year' : 'month');
+    /** Montant TTC du 1er prélèvement une fois le code appliqué (null si la remise n'est pas chiffrable ici). */
+    const discountedFirstPayment = () => {
+        if (!promoApplied) return null;
+        const ttc = getTTC();
+        if (Number.isFinite(promoApplied.percentOff)) return Math.max(0, Math.round(ttc * (100 - promoApplied.percentOff)) / 100);
+        if (Number.isFinite(promoApplied.amountOffCents)) return Math.max(0, Math.round(ttc * 100 - promoApplied.amountOffCents) / 100);
+        return null;
+    };
 
     const money = (n) => `${Number(n).toFixed(2).replace('.', ',')} €`;
     const perPeriod = data.frequence === 'annuel' ? '/an' : '/mois';
@@ -1279,6 +1287,9 @@ export default function Souscription() {
                                 )}
                                 {promoApplied && (
                                     <div className="recap-discount-row"><span>Code {promoApplied.code}</span><strong>{promoApplied.label}</strong></div>
+                                )}
+                                {promoApplied && discountedFirstPayment() !== null && (
+                                    <div className="recap-discount-row"><span>{data.frequence === 'annuel' ? '1er paiement avec le code' : '1er mois avec le code'}</span><strong>{money(discountedFirstPayment())}</strong></div>
                                 )}
                             </div>
 

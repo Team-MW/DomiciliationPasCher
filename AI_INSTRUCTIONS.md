@@ -553,6 +553,11 @@ Leçons à garder :
   echec_paiement/impayé en actif. Tant que la date n'est pas passée : `resolveClientStatusFromStripe` ignore les échecs
   Stripe, le cron impayés saute le client (`coveredOutsideStripe`), fiche admin = Stripe + saisies manuelles fusionnées,
   espace client montre « Règlement reçu — Virement bancaire ». L'abonnement Stripe en échec reste à annuler dans Stripe.
+- **04/12 — PANNE codes promo corrigée** : Stripe refuse `allow_promotion_codes` (même `false`) dès que `discounts` est
+  envoyé → « Erreur serveur » au paiement avec un code. Règle absolue : `promoSessionParams()` = `discounts` OU
+  `allow_promotion_codes: true`, jamais les deux (test dédié). Coupon non développé (id) → `stripe.coupons.retrieve`.
+  Refus Stripe à la création de session → 400 lisible (`STRIPE_REJECTED` / `PROMO_INVALID` + `detail`), plus jamais 500 muet.
+  Récap du tunnel : ligne « 1er mois avec le code : X € » quand la remise est chiffrable.
 - **03/12 — codes promo sur toutes les formules** (mensuel et annuel ; avant : Essentiel mensuel seulement).
   `isPromoEligible` = formule du catalogue + intervalle valide ; la remise, sa durée et la restriction « première
   souscription » (`restrictions.first_time_transaction`) sont celles du code dans Stripe. `promoSummary(code, interval)`

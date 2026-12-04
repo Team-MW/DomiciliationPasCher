@@ -12,6 +12,7 @@ vi.mock('stripe', () => {
     const sessionsCreate = vi.fn();
     const promoList = vi.fn();
     const subsList = vi.fn();
+    const couponRetrieve = vi.fn();
     return {
         default: class {
             constructor() {
@@ -28,6 +29,7 @@ vi.mock('stripe', () => {
                     },
                     promotionCodes: { list: promoList },
                     subscriptions: { list: subsList },
+                    coupons: { retrieve: couponRetrieve },
                 };
             }
         }
@@ -302,9 +304,9 @@ describe('Checkout API Handler (api/checkout.js)', () => {
 
         await handler(mockReq, mockRes);
 
+        expect('allow_promotion_codes' in stripeMocks.sessionsCreate.mock.calls[0][0]).toBe(false); // réservation : jamais de code
         expect(stripeMocks.sessionsCreate).toHaveBeenCalledWith(expect.objectContaining({
             mode: 'payment',
-            allow_promotion_codes: false,
             customer: 'cus_jean',
             success_url: 'http://localhost/app/espace-client?tab=meeting&booking_success=true&session_id={CHECKOUT_SESSION_ID}',
             cancel_url: 'http://localhost/app/espace-client?tab=meeting&booking_cancel=true',
@@ -387,7 +389,8 @@ describe('Codes promo (toutes les formules, mensuel et annuel)', () => {
         expect(r.status).toHaveBeenCalledWith(200);
         const opts = stripeMocks.sessionsCreate.mock.calls[0][0];
         expect(opts.discounts).toEqual([{ promotion_code: 'promo_1' }]);
-        expect(opts.allow_promotion_codes).toBe(false); // Stripe refuse discounts + allow_promotion_codes ensemble
+        // Stripe refuse discounts + allow_promotion_codes ensemble, MÊME à false (panne réelle du 04/12/2026) : absent.
+        expect('allow_promotion_codes' in opts).toBe(false);
         expect(opts.payment_method_collection).toBe('always');
         expect(opts.metadata.promo_code).toBe('BIENVENUE');
     });
@@ -405,6 +408,29 @@ describe('Codes promo (toutes les formules, mensuel et annuel)', () => {
         expect(r.status).toHaveBeenCalledWith(400);
         expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'PROMO_INVALID' }));
         expect(stripeMocks.sessionsCreate).not.toHaveBeenCalled();
+    });
+
+    test('règle Stripe : jamais allow_promotion_codes et discounts ensemble (promoSessionParams)', async () => {
+        const { promoSessionParams } = await import('../api/checkout.js');
+        expect(promoSessionParams({ promoEligible: true, promotionCodeId: 'promo_1' })).toEqual({ discounts: [{ promotion_code: 'promo_1' }] });
+        expect(promoSessionParams({ promoEligible: true, promotionCodeId: null })).toEqual({ allow_promotion_codes: true });
+        expect(promoSessionParams({ promoEligible: false, promotionCodeId: null })).toEqual({});
+    });
+
+    test('Stripe refuse la session (code inapplicable) : 400 lisible, pas « Erreur serveur »', async () => {
+        stripeMocks.promoList.mockResolvedValue({ data: [BIENVENUE] });
+        const err = Object.assign(new Error('This promotion code cannot be redeemed on this product.'), { type: 'StripeInvalidRequestError', raw: { message: 'This promotion code cannot be redeemed on this product.' } });
+        stripeMocks.sessionsCreate.mockRejectedValueOnce(err);
+        const r = await call({ interval: 'month', promoCode: 'BIENVENUE', metadata: { demande_id: 'req_scan' } });
+        expect(r.status).toHaveBeenCalledWith(400);
+        expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'PROMO_INVALID', error: expect.stringMatching(/code promo/) }));
+    });
+
+    test('coupon renvoyé sous forme d’identifiant : chargé pour afficher la remise', async () => {
+        stripeMocks.promoList.mockResolvedValue({ data: [{ id: 'promo_2', code: 'TESTADMIN1', coupon: 'cpn_1' }] });
+        new Stripe().coupons.retrieve.mockResolvedValue({ id: 'cpn_1', percent_off: 20, duration: 'once' });
+        const r = await call({ action: 'checkPromo', code: 'TESTADMIN1', planId: 'scan-plus', interval: 'month', email: 'n@x.fr' });
+        expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ valid: true, label: '-20 % sur le 1er mois', percentOff: 20 }));
     });
 
     test('paiement Confort avec un code valide : remise appliquée', async () => {

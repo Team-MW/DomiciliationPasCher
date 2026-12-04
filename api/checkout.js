@@ -73,6 +73,12 @@ export function resolveCheckoutPrice({ planId, interval, metadata = {} }) {
 
 const clip = (value, max = 200) => String(value ?? '').slice(0, max);
 
+/** Paramètres promo d'une session Checkout : `discounts` OU `allow_promotion_codes`, jamais les deux (règle Stripe). */
+export function promoSessionParams({ promoEligible, promotionCodeId }) {
+    if (promotionCodeId) return { discounts: [{ promotion_code: promotionCodeId }] };
+    return promoEligible ? { allow_promotion_codes: true } : {};
+}
+
 /* ── Codes promo : toutes les formules, mensuel et annuel (demande client du 03/12/2026 ; avant : Essentiel mensuel
  *    uniquement). La remise (montant, %, durée, première souscription seulement…) est celle définie dans Stripe. ── */
 export const PROMO_NOT_ELIGIBLE = 'Ce code promo ne s’applique pas aux abonnements.';
@@ -94,10 +100,21 @@ export function promoNotEligibleMessage() {
     return PROMO_NOT_ELIGIBLE;
 }
 
-/** Code actif dans Stripe (désactivé dans Stripe = refusé ici aussi). */
+/** Code actif dans Stripe (désactivé dans Stripe = refusé ici aussi), coupon développé. */
 export async function findActivePromotionCode(stripe, code) {
     const list = await stripe.promotionCodes.list({ code, active: true, limit: 1 });
-    return list?.data?.[0] || null;
+    const promotion = list?.data?.[0] || null;
+    if (!promotion) return null;
+    // Selon la version d'API, le coupon arrive développé ou sous forme d'identifiant : on le charge si besoin.
+    const couponRef = promotion.coupon ?? promotion.promotion?.coupon;
+    if (typeof couponRef === 'string' && typeof stripe.coupons?.retrieve === 'function') {
+        try {
+            promotion.coupon = await stripe.coupons.retrieve(couponRef);
+        } catch (err) {
+            console.warn('[checkout] coupon illisible :', err?.message || err);
+        }
+    }
+    return promotion;
 }
 
 /**
@@ -152,6 +169,7 @@ export default async function handler(req, res) {
     }
 
     let stripe;
+    let promotionCodeId = null;
     try {
         stripe = getStripe();
     } catch (error) {
@@ -242,7 +260,6 @@ export default async function handler(req, res) {
         // Code promo saisi dans le tunnel : revérifié ici (le navigateur ne décide de rien).
         const promoEligible = price.mode === 'subscription' && isPromoEligible(planId, interval);
         const promoCode = price.mode === 'subscription' ? normalizePromoCode(req.body?.promoCode) : '';
-        let promotionCodeId = null;
         if (promoCode) {
             const check = await checkPromo(stripe, { code: promoCode, planId, interval, email });
             if (!check.valid) return res.status(400).json({ error: check.message, code: 'PROMO_INVALID' });
@@ -278,14 +295,15 @@ export default async function handler(req, res) {
             payment_method_types: ['card'],
             line_items: [{ price_data: priceData, quantity: 1 }],
             mode: price.mode,
-            // Codes promo acceptés sur toutes les formules ; champ Stripe masqué si un code est déjà appliqué.
-            allow_promotion_codes: promoEligible && !promotionCodeId,
             success_url: withCheckoutSessionId(sameOriginUrl(successUrl, origin, defaultSuccess), origin),
             cancel_url: sameOriginUrl(cancelUrl, origin, `${origin}/souscription`),
             metadata,
         };
 
-        if (promotionCodeId) sessionOptions.discounts = [{ promotion_code: promotionCodeId }];
+        // Stripe refuse `allow_promotion_codes` (même à false) dès que `discounts` est présent : on n'envoie JAMAIS
+        // les deux. Code appliqué dans le tunnel → discounts ; sinon → champ code de la page Stripe.
+        // (Panne réelle du 04/12/2026 : « You may only specify one of these parameters ».)
+        Object.assign(sessionOptions, promoSessionParams({ promoEligible, promotionCodeId }));
         // Abonnement : moyen de paiement toujours enregistré, même avec un 1er mois à 0 € (sinon rien à prélever ensuite).
         if (price.mode === 'subscription') sessionOptions.payment_method_collection = 'always';
 
@@ -299,6 +317,19 @@ export default async function handler(req, res) {
         const session = await stripe.checkout.sessions.create(sessionOptions);
         return res.status(200).json({ id: session.id, url: session.url });
     } catch (error) {
+        // Requête refusée par Stripe (code promo inapplicable à cette formule, devise, paramètres…) : le client
+        // voit la cause au lieu d'un « Erreur serveur », et l'admin est alerté par le journal.
+        if (error?.type === 'StripeInvalidRequestError') {
+            console.error('[checkout] refus Stripe :', error?.raw?.message || error.message);
+            const promoProblem = Boolean(promotionCodeId) || /promotion|coupon|discount/i.test(String(error?.raw?.message || ''));
+            return res.status(400).json({
+                error: promoProblem
+                    ? 'Le paiement n’a pas pu être préparé avec ce code promo. Retirez le code et réessayez, ou contactez-nous.'
+                    : 'Le paiement n’a pas pu être préparé. Réessayez, ou contactez-nous au 09 60 39 69 07.',
+                code: promoProblem ? 'PROMO_INVALID' : 'STRIPE_REJECTED',
+                detail: String(error?.raw?.message || error.message || '').slice(0, 300),
+            });
+        }
         return sendServerError(res, error, 'checkout');
     }
 }
