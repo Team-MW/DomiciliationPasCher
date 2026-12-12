@@ -33,7 +33,8 @@ describe('Documents contractuels fournis par le Domiciliataire', () => {
 
     it('accueil : « dès 12,80 € HT/mois » précisé « en paiement annuel », dans les 3 langues', () => {
         expect(fr.home.hero.titleHighlight).toMatch(/12,80/);
-        expect(fr.home.hero.priceNote.replace(/\u00a0/g, ' ')).toMatch(/paiement annuel.*16 € HT\/mois en mensuel/);
+        expect(fr.home.hero.priceNote.replace(/\u00a0/g, ' ')).toMatch(/paiement annuel.*153,60 € HT\/an/);
+        expect(fr.home.hero.priceNote).not.toMatch(/16/);
         expect(en.home.hero.titleHighlight).toMatch(/12\.80/);
         expect(ru.home.hero.titleHighlight).toMatch(/12,80/);
         for (const t of [fr, en, ru]) expect(t.home.hero.priceNote).toBeTruthy();

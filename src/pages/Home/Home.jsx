@@ -592,7 +592,7 @@ export default function Home() {
                                         <div className="psc-label">{plan.name}</div>
                                         <div className="psc-price">{plan.price} <span>{plan.period}</span></div>
                                         {tr.home.pricing.annualNote && (
-                                            <div className="psc-price-note">{tr.home.pricing.annualNote.replace('{monthly}', formatPrice(PLAN_CATALOG[HOME_PLAN_IDS[planIndex]].ht, lang))}</div>
+                                            <div className="psc-price-note">{tr.home.pricing.annualNote.replace('{yearly}', formatPrice(annualHt(PLAN_CATALOG[HOME_PLAN_IDS[planIndex]].ht), lang))}</div>
                                         )}
                                         <p className="psc-desc">{plan.desc}</p>
                                     </div>

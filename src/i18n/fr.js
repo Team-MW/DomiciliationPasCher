@@ -114,7 +114,7 @@ export default {
     hero: {
       title: 'Domiciliez votre entreprise',
       titleHighlight: 'à Toulouse dès 12,80 € HT/mois',
-      priceNote: 'Tarif en paiement annuel (153,60 € HT/an) · 16 € HT/mois en mensuel',
+      priceNote: 'Tarif en paiement annuel, soit 153,60 € HT/an',
       subtitle: 'Obtenez une adresse juridique officielle à Toulouse. Souscription 100 % en ligne, attestation émise sous 24 h après validation de votre dossier.',
       ctaPrimary: 'Commencer maintenant',
       ctaSecondary: 'Découvrir nos services',
@@ -239,7 +239,7 @@ export default {
       titleHighlight: 'au juste prix',
       desc: 'Pas de frais cachés, pas de mauvaise surprise.',
       descHighlight: 'À partir de 12,80 € HT/mois en paiement annuel',
-      annualNote: 'en paiement annuel · {monthly} € HT/mois en mensuel',
+      annualNote: 'en paiement annuel · soit {yearly} € HT/an',
       descSuffix: ", engagement légal de 3 mois puis préavis d’1 mois.",
       cta: 'Découvrir toutes nos offres',
       trust: ['Résiliable après 3 mois (préavis 1 mois)', 'Attestation sous 24 h', "Sans frais d'ouverture"],

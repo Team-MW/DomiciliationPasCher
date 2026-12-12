@@ -494,10 +494,11 @@ Une ligne par piège découvert : date, ce qui s'est passé, la règle qui en d�
 - **12/12 (prix d'appel 12,80 €)** : plus aucun « 16 € » comme prix de départ sur les pages publiques. Accueil (compteur,
   carte hero, bandeau et cartes formules), footer, titres/meta SEO (`index.html`, `seo.home`, `seo.tarifs`), /offre,
   À propos et fiches pratiques annoncent 12,80 € HT/mois (équivalent mensuel du tarif annuel) en fr/en/ru. Les cartes
-  de l'accueil affichent 12,80 / 19,20 / 30,40 avec la note « en paiement annuel · 16 € HT/mois en mensuel » calculée
+  de l'accueil affichent 12,80 / 19,20 / 30,40 avec la note « en paiement annuel · soit 153,60 € HT/an » calculée
   depuis `shared/plans.js` (`homeMonthlyEquivalent`, `formatPrice` dans Home.jsx). Test `homePrice1280` : si la grille
   change, les chaînes i18n doivent suivre. Le « 16 € » reste légitime uniquement comme prix mensuel (note, Tarifs en
-  mensuel, espace client, admin).
+  mensuel, espace client, admin) — jamais sur l'accueil (demande du client du 12/12 : la note du hero ne cite plus
+  « 16 € HT/mois en mensuel », seulement « Tarif en paiement annuel, soit 153,60 € HT/an »).
 
 ---
 

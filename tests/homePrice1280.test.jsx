@@ -29,7 +29,8 @@ describe('accueil : 12,80 € partout', () => {
             expect(t.home.stats[0].decimals, lang).toBe(2);
             expect(t.home.heroCard.priceValue, lang).toBe(twelve);
             expect(nbsp(t.home.pricing.descHighlight), lang).toContain(twelve);
-            expect(t.home.pricing.annualNote, lang).toContain('{monthly}');
+            expect(t.home.pricing.annualNote, lang).toContain('{yearly}');
+            expect(nbsp(t.home.hero.priceNote), lang).not.toMatch(/16/);
             expect(nbsp(t.footer.desc), lang).toContain(twelve);
             expect(nbsp(t.home.pageTitle), lang).toContain(twelve);
             expect(nbsp(t.seo.home.description), lang).toContain(twelve);

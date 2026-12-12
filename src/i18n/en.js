@@ -114,7 +114,7 @@ export default {
     hero: {
       title: 'Domicile your business',
       titleHighlight: 'in Toulouse from €12.80 excl. VAT/month',
-      priceNote: 'Annual billing price (€153.60 excl. VAT/year) · €16 excl. VAT/month on monthly billing',
+      priceNote: 'Annual billing price, i.e. €153.60 excl. VAT/year',
       subtitle: 'Get an official legal address in Toulouse. 100% online sign-up, certificate issued within 24 hours once your file is approved.',
       ctaPrimary: 'Get started',
       ctaSecondary: 'Discover our services',
@@ -239,7 +239,7 @@ export default {
       titleHighlight: 'at a fair price',
       desc: 'No hidden fees, no bad surprises.',
       descHighlight: 'From €12.80 excl. VAT/month with annual billing',
-      annualNote: 'with annual billing · €{monthly} excl. VAT/month on monthly billing',
+      annualNote: 'with annual billing · €{yearly} excl. VAT/year',
       descSuffix: ', 3-month legal minimum term, then 1 month’s notice.',
       cta: 'See all our plans',
       trust: ['Cancel after 3 months (1-month notice)', 'Certificate within 24 h', 'No set-up fees'],
