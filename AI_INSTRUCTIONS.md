@@ -491,6 +491,13 @@ Une ligne par piège découvert : date, ce qui s'est passé, la règle qui en d�
   recopier les deux fichiers ET réaligner `/cgv` (CGV.jsx) et `contractBuilderCurrent.js` sur le texte.
   Liens : pied de page (« CGV en PDF »), page /cgv, espace client (onglet Documents + bas du menu).
   Accueil : « dès 12,80 € HT/mois » toujours accompagné de « en paiement annuel ».
+- **12/12 (prix d'appel 12,80 €)** : plus aucun « 16 € » comme prix de départ sur les pages publiques. Accueil (compteur,
+  carte hero, bandeau et cartes formules), footer, titres/meta SEO (`index.html`, `seo.home`, `seo.tarifs`), /offre,
+  À propos et fiches pratiques annoncent 12,80 € HT/mois (équivalent mensuel du tarif annuel) en fr/en/ru. Les cartes
+  de l'accueil affichent 12,80 / 19,20 / 30,40 avec la note « en paiement annuel · 16 € HT/mois en mensuel » calculée
+  depuis `shared/plans.js` (`homeMonthlyEquivalent`, `formatPrice` dans Home.jsx). Test `homePrice1280` : si la grille
+  change, les chaînes i18n doivent suivre. Le « 16 € » reste légitime uniquement comme prix mensuel (note, Tarifs en
+  mensuel, espace client, admin).
 
 ---
 

@@ -1080,6 +1080,17 @@
     color: #64748B;
 }
 
+.psc-price-note {
+    margin-top: 6px;
+    font-size: 12.5px;
+    line-height: 1.4;
+    color: rgba(255, 255, 255, 0.55);
+}
+
+.ps-card-featured .psc-price-note {
+    color: #64748B;
+}
+
 .psc-list {
     list-style: none;
     display: flex;

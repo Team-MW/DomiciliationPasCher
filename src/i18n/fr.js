@@ -65,7 +65,7 @@ export default {
   },
 
   footer: {
-    desc: "Domiciliation d'entreprise à Toulouse dès 16 € HT/mois. Centre agréé par la préfecture (n° AG/DOM/2026/06), souscription 100 % en ligne.",
+    desc: "Domiciliation d'entreprise à Toulouse dès 12,80 € HT/mois. Centre agréé par la préfecture (n° AG/DOM/2026/06), souscription 100 % en ligne.",
     stats: {
       entreprises: { value: 'Toulouse', label: 'Adresse officielle' },
       creations: { value: '24 h', label: 'Attestation' },
@@ -108,7 +108,7 @@ export default {
   },
 
   home: {
-    pageTitle: "Domiciliation d'entreprise à Toulouse dès 16 € HT/mois — Domiciliation Pas Cher",
+    pageTitle: "Domiciliation d'entreprise à Toulouse dès 12,80 € HT/mois — Domiciliation Pas Cher",
     pendingBanner: 'Votre demande de domiciliation est en cours de traitement. Vous recevrez un email dès sa validation.',
 
     hero: {
@@ -133,7 +133,7 @@ export default {
       badge: 'Actif',
       cities: ['Toulouse'],
       priceLabel: 'À partir de',
-      priceValue: '16',
+      priceValue: '12,80',
       priceUnit: '€ HT/mois',
       float1: {
         title: "Durée d'inscription",
@@ -153,7 +153,7 @@ export default {
     },
 
     stats: [
-      { prefix: '', target: 16, suffix: ' €', label: 'HT/mois, formule Essentiel' },
+      { prefix: '', target: 12.8, decimals: 2, suffix: ' €', label: 'HT/mois en annuel, formule Essentiel' },
       { prefix: '', target: 24, suffix: ' h', label: "Délai d'attestation" },
       { prefix: '', target: 12, suffix: ' mois', label: 'Prix garanti' },
       { prefix: '', target: 0, suffix: ' €', label: "Frais d'ouverture de dossier" },
@@ -238,14 +238,15 @@ export default {
       title: 'La domiciliation',
       titleHighlight: 'au juste prix',
       desc: 'Pas de frais cachés, pas de mauvaise surprise.',
-      descHighlight: 'À partir de 16 € HT/mois',
+      descHighlight: 'À partir de 12,80 € HT/mois en paiement annuel',
+      annualNote: 'en paiement annuel · {monthly} € HT/mois en mensuel',
       descSuffix: ", engagement légal de 3 mois puis préavis d’1 mois.",
       cta: 'Découvrir toutes nos offres',
       trust: ['Résiliable après 3 mois (préavis 1 mois)', 'Attestation sous 24 h', "Sans frais d'ouverture"],
       plans: [
         {
           name: 'Essentiel',
-          price: '16',
+          price: '12,80',
           period: '€ HT/mois',
           desc: "L'adresse officielle et la notification de votre courrier, au meilleur prix.",
           features: [
@@ -259,7 +260,7 @@ export default {
         {
           name: 'Confort',
           badge: 'Recommandé',
-          price: '24',
+          price: '19,20',
           period: '€ HT/mois',
           desc: 'Votre courrier numérisé, consultable partout.',
           features: [
@@ -272,7 +273,7 @@ export default {
         },
         {
           name: 'Premium',
-          price: '38',
+          price: '30,40',
           period: '€ HT/mois',
           desc: 'Numérisation étendue, réexpéditions et colis inclus.',
           features: [
@@ -625,7 +626,7 @@ export default {
         avantages: ['Capitale aéronautique', "Bassin d'emploi tech", 'Économie dynamique'],
         zip: '31',
         priceLabel: 'À partir de',
-        priceValue: '16 €',
+        priceValue: '12,80 €',
         priceUnit: ' HT/mois',
         cta: 'Choisir Toulouse',
       },
@@ -669,7 +670,7 @@ export default {
       { value: 'Toulouse', label: 'Adresse officielle' },
       { value: '24 h', label: 'Attestation' },
       { value: '0 €', label: "Frais d'ouverture" },
-      { value: '16 €', label: 'HT/mois, à partir de' },
+      { value: '12,80 €', label: 'HT/mois, à partir de' },
     ],
 
     mission: {
@@ -701,7 +702,7 @@ export default {
         {
           icon: '💡',
           title: 'Accessibilité',
-          desc: 'Une domiciliation professionnelle accessible à tous les entrepreneurs, dès 16 € HT/mois.',
+          desc: 'Une domiciliation professionnelle accessible à tous les entrepreneurs, dès 12,80 € HT/mois.',
         },
         {
           icon: '🔒',
@@ -1172,7 +1173,7 @@ export default {
       'les-adresses': {
         title: 'Choisir son adresse : image et stratégie',
         category: 'Domiciliation',
-        content: "L'adresse de votre siège social est la vitrine de votre entreprise. Comment le choix de l'adresse influence votre image, et pourquoi une adresse à Toulouse, dès 16 € HT/mois, peut être un atout.",
+        content: "L'adresse de votre siège social est la vitrine de votre entreprise. Comment le choix de l'adresse influence votre image, et pourquoi une adresse à Toulouse, dès 12,80 € HT/mois, peut être un atout.",
         icon: '📍'
       },
       'gestion-du-courrier': {
@@ -1369,8 +1370,8 @@ export default {
   },
 
   seo: {
-    home: { description: "Domiciliation d'entreprise à Toulouse dès 16 € HT/mois : adresse de siège social officielle, centre agréé, attestation sous 24 h, gestion du courrier et souscription 100 % en ligne." },
-    tarifs: { description: "Comparez nos formules de domiciliation à Toulouse : Essentiel, Confort et Premium. Prix transparents dès 16 € HT/mois, −20 % en paiement annuel, sans frais d'ouverture." },
+    home: { description: "Domiciliation d'entreprise à Toulouse dès 12,80 € HT/mois en paiement annuel : adresse de siège social officielle, centre agréé, attestation sous 24 h, gestion du courrier et souscription 100 % en ligne." },
+    tarifs: { description: "Comparez nos formules de domiciliation à Toulouse : Essentiel, Confort et Premium. Prix transparents dès 12,80 € HT/mois en paiement annuel (−20 %), sans frais d'ouverture." },
     villes: { description: "Domiciliez votre entreprise au 150 rue Nicolas Louis Vauquelin, Bâtiment B, Lot 308, 31100 Toulouse : une adresse officielle pour votre Kbis, vos banques et vos clients." },
     services: { description: "Domiciliation, notification et numérisation du courrier, réexpédition, salle de réunion et accompagnement à la création d'entreprise : tous nos services à Toulouse." },
     about: { description: "Découvrez Domiciliation Pas Cher : centre de domiciliation agréé à Toulouse, nos valeurs et notre engagement pour une domiciliation simple, fiable et accessible." },

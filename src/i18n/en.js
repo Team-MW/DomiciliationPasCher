@@ -65,7 +65,7 @@ export default {
   },
 
   footer: {
-    desc: 'Business domiciliation in Toulouse from €16 excl. VAT/month. Prefecture-approved centre (approval no. AG/DOM/2026/06), 100% online sign-up.',
+    desc: 'Business domiciliation in Toulouse from €12.80 excl. VAT/month. Prefecture-approved centre (approval no. AG/DOM/2026/06), 100% online sign-up.',
     stats: {
       entreprises: { value: 'Toulouse', label: 'Official address' },
       creations: { value: '24 h', label: 'Certificate' },
@@ -108,7 +108,7 @@ export default {
   },
 
   home: {
-    pageTitle: 'Business domiciliation in Toulouse from €16 excl. VAT/month — Domiciliation Pas Cher',
+    pageTitle: 'Business domiciliation in Toulouse from €12.80 excl. VAT/month — Domiciliation Pas Cher',
     pendingBanner: 'Your domiciliation request is being processed. You will receive an email as soon as it is approved.',
 
     hero: {
@@ -133,7 +133,7 @@ export default {
       badge: 'Active',
       cities: ['Toulouse'],
       priceLabel: 'From',
-      priceValue: '16',
+      priceValue: '12.80',
       priceUnit: '€ excl. VAT/month',
       float1: {
         title: 'Sign-up time',
@@ -153,7 +153,7 @@ export default {
     },
 
     stats: [
-      { prefix: '€', target: 16, suffix: '', label: 'excl. VAT/month, Essentiel plan' },
+      { prefix: '€', target: 12.8, decimals: 2, suffix: '', label: 'excl. VAT/month with annual billing, Essentiel plan' },
       { prefix: '', target: 24, suffix: ' h', label: 'Certificate turnaround' },
       { prefix: '', target: 12, suffix: ' months', label: 'Price guarantee' },
       { prefix: '€', target: 0, suffix: '', label: 'Set-up fees' },
@@ -238,14 +238,15 @@ export default {
       title: 'Domiciliation',
       titleHighlight: 'at a fair price',
       desc: 'No hidden fees, no bad surprises.',
-      descHighlight: 'From €16 excl. VAT/month',
+      descHighlight: 'From €12.80 excl. VAT/month with annual billing',
+      annualNote: 'with annual billing · €{monthly} excl. VAT/month on monthly billing',
       descSuffix: ', 3-month legal minimum term, then 1 month’s notice.',
       cta: 'See all our plans',
       trust: ['Cancel after 3 months (1-month notice)', 'Certificate within 24 h', 'No set-up fees'],
       plans: [
         {
           name: 'Essentiel',
-          price: '€16',
+          price: '€12.80',
           period: 'excl. VAT/month',
           desc: 'Official address and mail notifications at the best price.',
           features: [
@@ -259,7 +260,7 @@ export default {
         {
           name: 'Confort',
           badge: 'Recommended',
-          price: '€24',
+          price: '€19.20',
           period: 'excl. VAT/month',
           desc: 'Your mail scanned and available anywhere.',
           features: [
@@ -272,7 +273,7 @@ export default {
         },
         {
           name: 'Premium',
-          price: '€38',
+          price: '€30.40',
           period: 'excl. VAT/month',
           desc: 'Extended scanning, forwarding and parcels included.',
           features: [
@@ -625,7 +626,7 @@ export default {
         avantages: ['Aerospace capital', 'Tech job market', 'Dynamic economy'],
         zip: '31',
         priceLabel: 'From',
-        priceValue: '€16',
+        priceValue: '€12.80',
         priceUnit: ' excl. VAT/month',
         cta: 'Choose Toulouse',
       },
@@ -669,7 +670,7 @@ export default {
       { value: 'Toulouse', label: 'Official address' },
       { value: '24 h', label: 'Certificate' },
       { value: '€0', label: 'Set-up fees' },
-      { value: '€16', label: 'excl. VAT/month, from' },
+      { value: '€12.80', label: 'excl. VAT/month, from' },
     ],
 
     mission: {
@@ -701,7 +702,7 @@ export default {
         {
           icon: '💡',
           title: 'Accessibility',
-          desc: 'Professional domiciliation accessible to every entrepreneur, from €16 excl. VAT/month.',
+          desc: 'Professional domiciliation accessible to every entrepreneur, from €12.80 excl. VAT/month.',
         },
         {
           icon: '🔒',
@@ -1172,7 +1173,7 @@ export default {
       'les-adresses': {
         title: 'Choosing your address: image and strategy',
         category: 'Domiciliation',
-        content: 'Your registered office address is the showcase of your business. How the choice of address shapes your image, and why an address in Toulouse, from €16 excl. VAT/month, can be an asset.',
+        content: 'Your registered office address is the showcase of your business. How the choice of address shapes your image, and why an address in Toulouse, from €12.80 excl. VAT/month, can be an asset.',
         icon: '📍'
       },
       'gestion-du-courrier': {
@@ -1369,7 +1370,7 @@ export default {
   },
 
   seo: {
-    home: { description: 'Business domiciliation in Toulouse from €16 excl. VAT/month: official registered office address, approved centre, certificate within 24 h, mail handling and 100% online sign-up.' },
+    home: { description: 'Business domiciliation in Toulouse from €12.80 excl. VAT/month with annual billing: official registered office address, approved centre, certificate within 24 h, mail handling and 100% online sign-up.' },
     tarifs: { description: 'Compare our domiciliation plans in Toulouse: Essentiel, Confort and Premium. Transparent pricing from €12.80 excl. VAT/month with annual payment (20% off), no set-up fees.' },
     villes: { description: 'Domicile your company at 150 rue Nicolas Louis Vauquelin, Bâtiment B, Lot 308, 31100 Toulouse: an official address for your Kbis, your banks and your customers.' },
     services: { description: 'Domiciliation, mail notification and scanning, forwarding, meeting room and company formation support: all our services in Toulouse.' },

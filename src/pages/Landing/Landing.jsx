@@ -61,7 +61,7 @@ const TRUST_ITEMS = [
 
 export default function Landing() {
     // Landing des campagnes publicitaires : hors sitemap et non indexée (doublon de l'accueil).
-    usePageMeta({ title: 'Domiciliation à Toulouse dès 16 € HT/mois — Domiciliation Pas Cher', path: '/offre', noindex: true });
+    usePageMeta({ title: 'Domiciliation à Toulouse dès 12,80 € HT/mois — Domiciliation Pas Cher', path: '/offre', noindex: true });
     const navigate = useNavigate();
 
     return (
@@ -75,7 +75,7 @@ export default function Landing() {
 
             <main className="ld-main">
                 <div className="ld-badge">
-                    Offre créateurs — dès 16 € HT/mois
+                    Offre créateurs — dès 12,80 € HT/mois
                 </div>
 
                 <h1 className="ld-title">

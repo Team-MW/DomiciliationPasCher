@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CityIcons } from '../../utils/cityIcons';
 import { adminDataService } from '../../services/adminDataService';
-import { useTranslation } from '../../i18n/LanguageContext';
+import { useTranslation, useCurrentLang } from '../../i18n/LanguageContext';
+import { PLAN_CATALOG, annualHt } from '../../data/plans';
 import usePageMeta from '../../components/Seo/usePageMeta';
 import { pushPurchaseEvent } from '../../utils/purchaseEvent';
 import './Home.css';
@@ -10,6 +11,16 @@ import './Home.css';
 
 /** Ordre des formules dans home.pricing.plans (fr / en / ru) : Essentiel, Confort, Premium. */
 export const HOME_PLAN_IDS = ['essentiel', 'scan-plus', 'physique'];
+
+const PRICE_LOCALE = { fr: 'fr-FR', en: 'en-GB', ru: 'ru-RU' };
+/** Nombre formaté dans la langue du site (12,80 en fr/ru, 12.80 en en), sans séparateur de milliers exotique. */
+export function formatPrice(n, lang = 'fr', decimals = 2) {
+    return Number(n).toLocaleString(PRICE_LOCALE[lang] || 'fr-FR', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).replace(/\u202f/g, '\u00a0');
+}
+/** Prix affiché sur l'accueil = équivalent mensuel du tarif annuel (comme la page Tarifs). */
+export function homeMonthlyEquivalent(planId) {
+    return Math.round((annualHt(PLAN_CATALOG[planId].ht) / 12) * 100) / 100;
+}
 
 const FEATURE_ICONS = [
     (<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><polyline points="9 22 9 12 15 12 15 22" /></svg>),
@@ -87,7 +98,7 @@ function useAnimateOnScroll() {
 }
 
 /* ── Hook compteur animé ── */
-function useCountUp(target, duration = 1800) {
+function useCountUp(target, duration = 1800, decimals = 0) {
     const [count, setCount] = useState(0);
     const [started, setStarted] = useState(false);
     const ref = useRef(null);
@@ -111,22 +122,23 @@ function useCountUp(target, duration = 1800) {
             const progress = Math.min((timestamp - startTime) / duration, 1);
             // easeOutQuart
             const ease = 1 - Math.pow(1 - progress, 4);
-            setCount(Math.floor(ease * target));
+            const f = 10 ** decimals;
+            setCount(Math.floor(ease * target * f) / f);
             if (progress < 1) requestAnimationFrame(step);
             else setCount(target);
         };
         requestAnimationFrame(step);
-    }, [started, target, duration]);
+    }, [started, target, duration, decimals]);
 
     return { count, ref };
 }
 
 /* ── Composant stat avec comptage ── */
-function StatItem({ prefix, target, suffix, label, delay = 0 }) {
-    const { count, ref } = useCountUp(target, 1600 + delay * 200);
-    // Formatage : espace pour les milliers
-    const formatted = count >= 1000
-        ? count.toLocaleString('fr-FR').replace(/\u202f/g, '\u00a0')
+function StatItem({ prefix, target, suffix, label, decimals = 0, lang = 'fr', delay = 0 }) {
+    const { count, ref } = useCountUp(target, 1600 + delay * 200, decimals);
+    // Formatage : décimales dans la langue du site (12,80 €), espace pour les milliers
+    const formatted = decimals || count >= 1000
+        ? formatPrice(count, lang, decimals)
         : String(count);
     return (
         <div ref={ref} className="stat-item animate-in" style={{ animationDelay: `${delay * 0.08}s` }}>
@@ -216,6 +228,7 @@ function FaqItem({ q, a, open, onToggle }) {
 
 export default function Home() {
     const { tr } = useTranslation();
+    const lang = useCurrentLang();
     const [openFaq, setOpenFaq] = useState(null);
     const pageRef = useAnimateOnScroll();
     const [showScrollTop, setShowScrollTop] = useState(false);
@@ -485,6 +498,8 @@ export default function Home() {
                                 target={s.target}
                                 suffix={s.suffix}
                                 label={s.label}
+                                decimals={s.decimals || 0}
+                                lang={lang}
                                 delay={i}
                             />
                         ))}
@@ -576,6 +591,9 @@ export default function Home() {
                                     <div className="psc-header">
                                         <div className="psc-label">{plan.name}</div>
                                         <div className="psc-price">{plan.price} <span>{plan.period}</span></div>
+                                        {tr.home.pricing.annualNote && (
+                                            <div className="psc-price-note">{tr.home.pricing.annualNote.replace('{monthly}', formatPrice(PLAN_CATALOG[HOME_PLAN_IDS[planIndex]].ht, lang))}</div>
+                                        )}
                                         <p className="psc-desc">{plan.desc}</p>
                                     </div>
                                     <ul className="psc-list">

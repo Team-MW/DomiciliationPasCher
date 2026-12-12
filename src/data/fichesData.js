@@ -61,7 +61,7 @@ export const fichesData = {
     "les-adresses": {
         title: "Choisir son adresse : image et stratégie",
         category: "Domiciliation",
-        content: "L'adresse de votre siège social est la vitrine de votre entreprise. Comment le choix de l'adresse influence votre image, et pourquoi une adresse à Toulouse, dès 16 € HT/mois, peut être un atout.",
+        content: "L'adresse de votre siège social est la vitrine de votre entreprise. Comment le choix de l'adresse influence votre image, et pourquoi une adresse à Toulouse, dès 12,80 € HT/mois, peut être un atout.",
         icon: "📍"
     },
     "gestion-du-courrier": {
