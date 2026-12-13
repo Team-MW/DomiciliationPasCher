@@ -495,7 +495,9 @@ Une ligne par piège découvert : date, ce qui s'est passé, la règle qui en d�
   modifié (`clearErrors`, correspondance fichier → clé d'erreur via `DOCUMENT_ERROR_KEY`) : plus de « Requis » fantôme
   sous un champ rempli. Email vide → « Requis », mal formé → « Adresse email invalide (ex. : nom@exemple.fr) ».
   Exemples grisés « Duran »/« Camille » remplacés par « Votre nom »/« Votre prénom » (placeholder gris #94A3B8).
-  Test `souscriptionCoordonneesErrors`. Ne pas réintroduire un `setData` direct sans `clearErrors` sur un champ validé.
+  Vérification en direct : `stepErrors(stepId, data)` est pure ; `set()` réévalue seulement le champ modifié et seulement
+  s'il portait déjà une erreur (valide → disparaît, invalide → message précisé). Téléphone : 0612345678, 06 12 34 56 78,
+  06.12.34.56.78 et +33 6 12 34 56 78 → 0612345678. Test `souscriptionCoordonneesErrors`.
 - **12/12 (prix d'appel 12,80 €)** : plus aucun « 16 € » comme prix de départ sur les pages publiques. Accueil (compteur,
   carte hero, bandeau et cartes formules), footer, titres/meta SEO (`index.html`, `seo.home`, `seo.tarifs`), /offre,
   À propos et fiches pratiques annoncent 12,80 € HT/mois (équivalent mensuel du tarif annuel) en fr/en/ru. Les cartes

@@ -69,15 +69,31 @@ describe('tunnel : erreurs de l’écran coordonnées', () => {
         fireEvent.click(screen.getByText('Suivant'));
         expect(email.parentElement.querySelector('.field-error').textContent).toBe('Requis');
 
+        // Vérification en direct : tant que la valeur est invalide le message reste (et se précise)…
         fireEvent.change(email, { target: { value: 'camille@' } });
-        expect(email.parentElement.querySelector('.field-error')).toBeNull();
-        fireEvent.click(screen.getByText('Suivant'));
         expect(email.parentElement.querySelector('.field-error').textContent).toMatch(/invalide/);
-
+        // …et il disparaît dès que la valeur devient valide, sans cliquer sur « Suivant »
         fireEvent.change(email, { target: { value: 'camille.duran@gmail.com' } });
-        fireEvent.click(screen.getByText('Suivant'));
         expect(email.parentElement.querySelector('.field-error')).toBeNull();
         expect(email.className).not.toContain('error');
+        fireEvent.click(screen.getByText('Suivant'));
+        expect(email.parentElement.querySelector('.field-error')).toBeNull();
+    });
+
+    test('téléphone : 0612345678, 06 12 34 56 78, 06.12.34.56.78 et +33 6 12 34 56 78 sont acceptés', async () => {
+        await goToCoordonnees();
+        const tel = screen.getByPlaceholderText('06 XX XX XX XX');
+        fireEvent.click(screen.getByText('Suivant'));
+        expect(tel.parentElement.parentElement.querySelector('.field-error').textContent).toBe('Requis');
+        // Incomplet : le message se précise au lieu de disparaître
+        fireEvent.change(tel, { target: { value: '06 12' } });
+        expect(tel.parentElement.parentElement.querySelector('.field-error').textContent).toMatch(/10 chiffres/);
+        for (const typed of ['0612345678', '06 12 34 56 78', '06.12.34.56.78', '+33 6 12 34 56 78']) {
+            fireEvent.change(tel, { target: { value: '' } });
+            fireEvent.change(tel, { target: { value: typed } });
+            expect(tel.value, typed).toBe('0612345678');
+            expect(tel.parentElement.parentElement.querySelector('.field-error'), typed).toBeNull();
+        }
     });
 
     test('les exemples grisés ne ressemblent plus à des valeurs saisies', async () => {

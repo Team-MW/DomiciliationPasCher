@@ -332,19 +332,34 @@ export default function Souscription() {
         for (const k of keys) delete next[k];
         return next;
     });
+    /**
+     * Vérification en direct : seul le champ modifié est réévalué, et uniquement s'il portait déjà une erreur
+     * (on ne harcèle pas le client pendant qu'il tape). Valeur devenue valide → le message disparaît ;
+     * toujours invalide → le message est mis à jour (ex. « Requis » → « Numéro invalide … »).
+     */
     const set = (key, val) => {
+        const nextData = { ...data, [key]: val };
         setData(d => ({ ...d, [key]: val }));
-        clearErrors(key, DOCUMENT_ERROR_KEY[key] || key);
+        const errorKey = DOCUMENT_ERROR_KEY[key] || key;
+        setErrors(prev => {
+            if (!(key in prev) && !(errorKey in prev)) return prev;
+            const fresh = stepErrors(currentStepId, nextData);
+            const next = { ...prev };
+            delete next[key];
+            delete next[errorKey];
+            if (fresh[errorKey]) next[errorKey] = fresh[errorKey];
+            return next;
+        });
     };
 
-    /* Validation par étape */
-    const validate = () => {
+    /* Validation par étape : fonction pure (utilisée au clic « Suivant » et en direct par set()) */
+    const stepErrors = (stepId, data) => {
         const e = {};
-        if (currentStepId === 'projet') {
+        if (stepId === 'projet') {
             if (!data.typeProjet) e.typeProjet = 'Veuillez choisir un type de projet';
             if (!data.formeJuridique) e.formeJuridique = 'Veuillez choisir une forme juridique';
         }
-        if (currentStepId === 'coordonnees') {
+        if (stepId === 'coordonnees') {
             if (!data.nom.trim()) e.nom = 'Requis';
             if (!data.prenom.trim()) e.prenom = 'Requis';
             const email = data.email.trim();
@@ -367,19 +382,23 @@ export default function Souscription() {
             }
             if (!data.lieuNaissance.trim()) e.lieuNaissance = 'Requis';
         }
-        if (currentStepId === 'entreprise') {
+        if (stepId === 'entreprise') {
             if (!data.nomSociete.trim()) e.nomSociete = 'Requis';
             if (!data.activite.trim()) e.activite = 'Requis';
             const sirenDigits = data.siren.replace(/\s/g, '');
             if (sirenDigits && !/^(\d{9}|\d{14})$/.test(sirenDigits)) e.siren = 'SIREN à 9 chiffres (ou SIRET à 14 chiffres)';
             Object.assign(e, validateCompanyQuestions(data, lang));
         }
-        if (currentStepId === 'domiciliation') {
+        if (stepId === 'domiciliation') {
             if (!data.ville) e.ville = 'Veuillez choisir une ville';
         }
-        if (currentStepId === 'documents') {
+        if (stepId === 'documents') {
             Object.assign(e, missingDocumentErrors(data));
         }
+        return e;
+    };
+    const validate = () => {
+        const e = stepErrors(currentStepId, data);
         setErrors(e);
         return Object.keys(e).length === 0;
     };
