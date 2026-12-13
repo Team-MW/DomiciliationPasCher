@@ -9,6 +9,9 @@ import { PLAN_CATALOG, annualHt, planAmountTtc, EXTRA_FEES_HT } from '../../data
 import { DOMICILIATION_ADDRESS_ONE_LINE, AGREMENT_NUMBER } from '../../../shared/company.js';
 import { NO_DOCUMENT_FILES, REQUIRED_DOCUMENTS, OPTIONAL_DOCUMENTS, STATUTS_HELP_EMAIL, missingDocumentErrors } from './souscriptionDocuments.js';
 import { normalizeFrenchPhone, isValidFrenchPhone } from './souscriptionPhone.js';
+
+/** Champ fichier d'une pièce → clé d'erreur affichée (missingDocumentErrors). */
+const DOCUMENT_ERROR_KEY = Object.fromEntries(REQUIRED_DOCUMENTS.map((doc) => [doc.file, doc.errorKey || doc.name]));
 import { resolvePlanId } from '../../../shared/plans.js';
 import { useCurrentLang } from '../../i18n/LanguageContext';
 import { COMPANY_QUESTION_FIELDS as CQ, ACCOUNTING_LOCATION_OPTIONS, ACTIVITY_LOCATION_OPTIONS, EMPTY_COMPANY_QUESTIONS, companyQuestionLabels, validateCompanyQuestions, summarizeCompanyQuestions } from '../../../shared/companyQuestions.js';
@@ -318,7 +321,21 @@ export default function Souscription() {
         setCoachOpen(true);
     }, [step]);
 
-    const set = (key, val) => setData(d => ({ ...d, [key]: val }));
+    /**
+     * Toute saisie efface l'erreur du champ concerné. Avant, les « Requis » posés par un clic sur « Suivant »
+     * restaient affichés sous des champs pourtant remplis jusqu'au clic suivant (audit du 10/12/2026 : écran
+     * où la plupart des visiteurs abandonnaient).
+     */
+    const clearErrors = (...keys) => setErrors(prev => {
+        if (!keys.some((k) => k in prev)) return prev;
+        const next = { ...prev };
+        for (const k of keys) delete next[k];
+        return next;
+    });
+    const set = (key, val) => {
+        setData(d => ({ ...d, [key]: val }));
+        clearErrors(key, DOCUMENT_ERROR_KEY[key] || key);
+    };
 
     /* Validation par étape */
     const validate = () => {
@@ -330,7 +347,9 @@ export default function Souscription() {
         if (currentStepId === 'coordonnees') {
             if (!data.nom.trim()) e.nom = 'Requis';
             if (!data.prenom.trim()) e.prenom = 'Requis';
-            if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(data.email.trim())) e.email = 'Adresse email invalide';
+            const email = data.email.trim();
+            if (!email) e.email = 'Requis';
+            else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) e.email = 'Adresse email invalide (ex. : nom@exemple.fr)';
             const phoneDigits = data.telephone.replace(/\D/g, '');
             if (!phoneDigits) e.telephone = 'Requis';
             else if (!isValidFrenchPhone(phoneDigits)) e.telephone = 'Numéro invalide : 10 chiffres, par exemple 06 12 34 56 78';
@@ -643,12 +662,12 @@ export default function Souscription() {
                             <div className="sous-form-grid">
                                 <div className="sous-field">
                                     <label className="sous-label">Nom de famille *</label>
-                                    <input className={`sous-input ${errors.nom ? 'error' : ''}`} placeholder="Duran" value={data.nom} onChange={e => set('nom', e.target.value)} />
+                                    <input className={`sous-input ${errors.nom ? 'error' : ''}`} placeholder="Votre nom" value={data.nom} onChange={e => set('nom', e.target.value)} />
                                     {errors.nom && <div className="field-error">{errors.nom}</div>}
                                 </div>
                                 <div className="sous-field">
                                     <label className="sous-label">Prénom *</label>
-                                    <input className={`sous-input ${errors.prenom ? 'error' : ''}`} placeholder="Camille" value={data.prenom} onChange={e => set('prenom', e.target.value)} />
+                                    <input className={`sous-input ${errors.prenom ? 'error' : ''}`} placeholder="Votre prénom" value={data.prenom} onChange={e => set('prenom', e.target.value)} />
                                     {errors.prenom && <div className="field-error">{errors.prenom}</div>}
                                 </div>
                                 <div className="sous-field">
@@ -709,6 +728,7 @@ export default function Souscription() {
                                         onChange={val => set('adresse', val)}
                                         onSelectAddress={({adresse, codePostal, ville}) => {
                                             setData(d => ({ ...d, adresse, codePostal, villePerso: ville }));
+                                            clearErrors('adresse', 'codePostal', 'villePerso');
                                         }}
                                         error={errors.adresse}
                                     />

@@ -414,6 +414,11 @@
     width: 100%;
 }
 
+.sous-input::placeholder {
+    color: #94A3B8;
+    opacity: 1;
+}
+
 .sous-input:focus {
     border-color: #1A56DB;
     box-shadow: 0 0 0 3px rgba(26, 86, 219, 0.08);

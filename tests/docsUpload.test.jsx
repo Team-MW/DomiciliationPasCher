@@ -65,8 +65,8 @@ describe('Onboarding Documents Upload Flow inside Souscription', () => {
         fireEvent.click(screen.getByText('Suivant'));
 
         // 2. Step 1: Coordonnees
-        fireEvent.change(screen.getByPlaceholderText('Duran'), { target: { value: 'Doe' } });
-        fireEvent.change(screen.getByPlaceholderText('Camille'), { target: { value: 'John' } });
+        fireEvent.change(screen.getByPlaceholderText('Votre nom'), { target: { value: 'Doe' } });
+        fireEvent.change(screen.getByPlaceholderText('Votre prénom'), { target: { value: 'John' } });
         fireEvent.change(screen.getByPlaceholderText('exemple@gmail.com'), { target: { value: 'john@example.com' } });
         fireEvent.change(screen.getByPlaceholderText('06 XX XX XX XX'), { target: { value: '0612345678' } });
         const dateInput = document.querySelector('input[type="date"]');

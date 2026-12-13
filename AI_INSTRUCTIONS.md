@@ -491,6 +491,11 @@ Une ligne par piège découvert : date, ce qui s'est passé, la règle qui en d�
   recopier les deux fichiers ET réaligner `/cgv` (CGV.jsx) et `contractBuilderCurrent.js` sur le texte.
   Liens : pied de page (« CGV en PDF »), page /cgv, espace client (onglet Documents + bas du menu).
   Accueil : « dès 12,80 € HT/mois » toujours accompagné de « en paiement annuel ».
+- **13/12 (audit du 10/12, point 1.1 — erreurs du tunnel)** : dans Souscription.jsx, `set()` efface l'erreur du champ
+  modifié (`clearErrors`, correspondance fichier → clé d'erreur via `DOCUMENT_ERROR_KEY`) : plus de « Requis » fantôme
+  sous un champ rempli. Email vide → « Requis », mal formé → « Adresse email invalide (ex. : nom@exemple.fr) ».
+  Exemples grisés « Duran »/« Camille » remplacés par « Votre nom »/« Votre prénom » (placeholder gris #94A3B8).
+  Test `souscriptionCoordonneesErrors`. Ne pas réintroduire un `setData` direct sans `clearErrors` sur un champ validé.
 - **12/12 (prix d'appel 12,80 €)** : plus aucun « 16 € » comme prix de départ sur les pages publiques. Accueil (compteur,
   carte hero, bandeau et cartes formules), footer, titres/meta SEO (`index.html`, `seo.home`, `seo.tarifs`), /offre,
   À propos et fiches pratiques annoncent 12,80 € HT/mois (équivalent mensuel du tarif annuel) en fr/en/ru. Les cartes
