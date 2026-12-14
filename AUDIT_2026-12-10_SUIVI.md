@@ -14,7 +14,8 @@ Légende : ✅ fait et commité · 🟡 codé, en attente (voir « Blocages ») 
 
 ## Exclus sur demande (14/12/2026)
 
-- ⛔ **1.2** Email Clerk en spam (enregistrements DKIM `clk._domainkey` / `clk2._domainkey`, DKIM Infomaniak).
+- ✅ **1.2** Email Clerk en spam : réglé le 14/12/2026 hors code. Les deux CNAME DKIM existaient mais étaient masqués par la sous-zone
+  `_domainkey` créée par Infomaniak le 13/08 ; ajoutés dans cette sous-zone, Clerk indique « mail : complete ». Reste le test Gmail / mail-tester.
 - ⛔ **1.3 / Question 2** Service de signature électronique (Yousign…), PDF scellé côté serveur.
 - ⛔ **4.6** Expéditeur `contact@` au lieu de no-reply (dépend du même chantier d'envoi d'emails ; décision
   du 01/12/2026 : on reste sur Gmail).
