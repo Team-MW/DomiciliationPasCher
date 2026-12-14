@@ -16,7 +16,8 @@ Légende : ✅ fait et commité · 🟡 codé, en attente (voir « Blocages ») 
 
 - ✅ **1.2** Email Clerk en spam : réglé le 14/12/2026 hors code. Les deux CNAME DKIM existaient mais étaient masqués par la sous-zone
   `_domainkey` créée par Infomaniak le 13/08 ; ajoutés dans cette sous-zone, Clerk indique « mail : complete ». Reste le test Gmail / mail-tester.
-- ⛔ **1.3 / Question 2** Service de signature électronique (Yousign…), PDF scellé côté serveur.
+- 🟦 **1.3 / Question 2** Service de signature électronique : passage à Firma.dev **préparé, non codé** (plan, décisions à prendre et
+  points à vérifier dans `PLAN_FIRMA_SIGNATURE.md`). En attente du feu vert.
 - ⛔ **4.6** Expéditeur `contact@` au lieu de no-reply (dépend du même chantier d'envoi d'emails ; décision
   du 01/12/2026 : on reste sur Gmail).
 
