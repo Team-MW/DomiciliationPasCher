@@ -38,7 +38,7 @@ const PHASE_COACH = [
     {
         kicker: 'Étape 3 sur 3',
         title: 'Documents & paiement',
-        body: 'Dernière ligne droite. Justificatifs, puis paiement sécurisé Stripe.',
+        body: 'Dernière ligne droite. Justificatifs, puis enregistrement de votre carte : rien n’est prélevé avant la validation de votre dossier.',
     },
 ];
 
@@ -50,7 +50,7 @@ const STEPS = [
     { id: 'courrier', label: 'Formule', phase: 1, title: 'Choisissez votre formule', hint: 'Elle détermine ce que nous faisons de votre courrier. Vous pourrez en changer plus tard depuis votre espace client.' },
     { id: 'frequence', label: 'Fréquence', phase: 1, title: 'Mensuel ou annuel ?', hint: 'Engagement légal de 3 mois, puis résiliable en ligne avec 1 mois de préavis.' },
     { id: 'documents', label: 'Justificatifs', phase: 2, title: 'Vos justificatifs', hint: 'Pièce d’identité et justificatif de domicile de moins de 3 mois. Transmission sécurisée, utilisés uniquement pour votre dossier de domiciliation.' },
-    { id: 'recapitulatif', label: 'Paiement', phase: 2, title: 'Vérifiez et payez', hint: 'Dernière étape. Paiement sécurisé par Stripe. Nous vérifions votre dossier et vous envoyons votre attestation sous 24 h.' },
+    { id: 'recapitulatif', label: 'Paiement', phase: 2, title: 'Vérifiez et enregistrez votre carte', hint: 'Dernière étape. Votre carte est enregistrée par Stripe, sans aucun prélèvement : le 1er paiement n’a lieu qu’à la validation de votre dossier (sous 24 h ouvrées en général).' },
 ];
 
 const VILLES = ['Toulouse (31)'];
@@ -1343,6 +1343,10 @@ export default function Souscription() {
                                     : 'Engagement de 3 mois, puis résiliation avec un préavis d’un mois.'}
                             </p>
 
+                            <p className="sous-commitment-note" data-testid="no-charge-note" style={{ fontWeight: 600 }}>
+                                Aucun prélèvement aujourd’hui : {prixTotalTTC()} seront prélevés uniquement à la validation de votre dossier. Dossier refusé : rien n’est débité.
+                            </p>
+
                             <div style={{ marginTop: '2.5rem' }}>
                                 <button
                                     className="sous-pay-btn"
@@ -1461,7 +1465,7 @@ export default function Souscription() {
                                             if (err?.code === 'PROMO_INVALID') {
                                                 // Code refusé au dernier moment (désactivé entre-temps…) : on l'affiche sur le champ, rien n'est payé.
                                                 setPromo({ status: 'invalid', message: err.message });
-                                                setPayError(`${err.message} Retirez le code ou corrigez-le, puis cliquez à nouveau sur « Payer ».`);
+                                                setPayError(`${err.message} Retirez le code ou corrigez-le, puis cliquez à nouveau sur « Enregistrer ma carte ».`);
                                                 return;
                                             }
                                             setPayError(`${err?.message || 'Une erreur est survenue.'} Si le problème continue, contactez-nous au 09 60 39 69 07.`);
@@ -1473,7 +1477,7 @@ export default function Souscription() {
                                         }
                                     }}
                                 >
-                                    {loading ? 'Envoi de vos documents et redirection vers le paiement…' : (!data.cgv ? 'Acceptez les CGV pour continuer' : `Payer ${prixTotalTTC()} de façon sécurisée ->`)}
+                                    {loading ? 'Envoi de vos documents et redirection vers Stripe…' : (!data.cgv ? 'Acceptez les CGV pour continuer' : 'Enregistrer ma carte · 0 € aujourd’hui ->')}
                                 </button>
                                 {payError && <p className="field-error" role="alert" style={{ textAlign: 'center', marginTop: '0.75rem' }}>{payError}</p>}
                                 {alreadyPaid && (

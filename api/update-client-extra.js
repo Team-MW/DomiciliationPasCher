@@ -3,6 +3,9 @@ import { requireUser, getOwnership, sendServerError } from './_auth.js';
 import { sanitizeClientExtra, dropPlaceholders } from './_client-extra.js';
 import { CONTRACT_VERSION, hasSignedContract } from '../shared/contract.js';
 
+/** Marqueur « procuration déposée à La Poste » (voir shared/procuration.js). */
+const DEPOSIT_KEY = 'procurationDepositedAt';
+
 /** Les deux documents signables : clé de preuve (signature_logs.contract_ref) et clés d'extra_info concernées. */
 const SIGNED_KINDS = {
     contract: { ref: 'contrat_domiciliation', keys: /^contract(Signed|SignedAt|SignedUrl|SignatureUrl)$/, flag: 'contractSigned', signedAt: 'contractSignedAt' },
@@ -90,7 +93,15 @@ export default async function handler(req, res) {
                 }
             }
         }
+        // « Déposée à La Poste » : case cochée par le client (ou l'admin) une fois le formulaire remis au guichet.
+        // Seulement après la signature ; la date est celle du serveur, jamais celle envoyée par le navigateur.
+        if (Object.prototype.hasOwnProperty.call(extraInfo, DEPOSIT_KEY)) {
+            const signed = existing.procurationSigned || cleanExtra.procurationSigned;
+            if (!signed) return res.status(409).json({ error: 'Signez d’abord la procuration avant de la déclarer déposée à La Poste.' });
+            cleanExtra[DEPOSIT_KEY] = extraInfo[DEPOSIT_KEY] ? new Date().toISOString() : null;
+        }
         const merged = { ...existing, ...cleanExtra };
+        if (merged[DEPOSIT_KEY] === null) delete merged[DEPOSIT_KEY];
         // Première signature du contrat : on note la version du texte signé (sert à le regénérer à l'identique).
         if (!hasSignedContract(existing) && hasSignedContract(merged) && !existing.contract_version) {
             merged.contract_version = CONTRACT_VERSION;

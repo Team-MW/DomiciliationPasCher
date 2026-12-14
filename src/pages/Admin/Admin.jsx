@@ -18,6 +18,7 @@ import MailTab from './components/MailTab';
 import DossierClient from './components/DossierClient';
 import CreateClientModal from './components/CreateClientModal';
 import { DemandeDetailsModal } from './components/DemandesTab';
+import { REFUSE_CONFIRM_TEXT, approvalSummary, refusalSummary } from './components/demandeMessages';
 
 import { isAdminEmail } from '../../utils/adminEmail';
 import EmailVerifyPanel from '../EspaceClient/components/EmailVerifyPanel';
@@ -360,10 +361,8 @@ export default function Admin() {
                                     return;
                                 }
                                 const emailFailed = created?.emailSent === false;
-                                await showAlert(emailFailed
-                                    ? "Accès créé, mais l'email de validation n'a pas pu être envoyé. Vérifiez la configuration SMTP."
-                                    : "Accès créé avec succès ! L'email de validation a été envoyé.",
-                                    emailFailed ? { title: 'Email non envoyé', isWarning: true } : { title: "Succès" });
+                                await showAlert(`${approvalSummary(created)}${emailFailed ? "\n\nAttention : l'email de validation n'a pas pu être envoyé. Vérifiez la configuration SMTP." : "\n\nL'email de validation a été envoyé."}`,
+                                    emailFailed ? { title: 'Email non envoyé', isWarning: true } : { title: 'Dossier validé' });
                             } catch (err) {
                                 console.error('Validation de la demande :', err);
                                 await showAlert(`La demande n’a pas pu être validée : ${err?.message || 'erreur inconnue'}. Vérifiez la liste des clients avant de réessayer (pour éviter un doublon).`, { title: 'Échec de la validation', isDanger: true });
@@ -372,16 +371,17 @@ export default function Admin() {
                             }
                         }}
                         onReject={async (id) => {
-                            const confirmed = await showConfirm("Refuser et supprimer définitivement cette demande ?\n\nLe compte de connexion créé par le prospect sera aussi supprimé. Cette action est irréversible.", { isDanger: true, title: "Supprimer la demande", confirmText: "Supprimer" });
+                            const confirmed = await showConfirm(REFUSE_CONFIRM_TEXT, { isDanger: true, title: 'Refuser le dossier', confirmText: 'Refuser le dossier' });
                             if (confirmed) {
                                 setLoadingId(id);
                                 try {
-                                    await adminDataService.deleteDemande(id);
+                                    const report = await adminDataService.refuserDemande(id);
                                     refreshData();
                                     setSelectedDemande(null);
+                                    await showAlert(refusalSummary(report), report?.alreadyCharged ? { title: 'Remboursement à faire', isWarning: true } : { title: 'Dossier refusé' });
                                 } catch (err) {
-                                    console.error('Suppression de la demande :', err);
-                                    await showAlert('La demande n’a pas pu être supprimée. Réessayez.', { isDanger: true });
+                                    console.error('Refus de la demande :', err);
+                                    await showAlert('La demande n’a pas pu être refusée. Réessayez.', { isDanger: true });
                                 } finally {
                                     setLoadingId(null);
                                 }

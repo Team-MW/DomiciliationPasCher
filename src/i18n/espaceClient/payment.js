@@ -1,5 +1,10 @@
 export default {
     fr: {
+        cardSavedTitle: 'Carte enregistrée : aucun prélèvement avant la validation',
+        cardSavedBody: 'Votre carte est enregistrée par Stripe. Le premier paiement sera prélevé uniquement quand notre équipe aura validé votre dossier. Dossier refusé : rien n’est débité.',
+        cardDeclinedTitle: 'Votre banque a refusé la carte enregistrée',
+        cardDeclinedBody: 'Rien n’a été prélevé ({reason}). Enregistrez une autre carte pour que nous puissions valider votre dossier.',
+        replaceCard: 'Enregistrer une autre carte',
         title: 'Moyen de Paiement & Facturation',
         subtitle: 'Gérez vos cartes bancaires, coordonnées de facturation et prélèvements automatiques en toute sécurité.',
         cardTitle: 'Carte Bancaire & Prélèvement',
@@ -28,6 +33,11 @@ export default {
         stripeError: 'Erreur lors de la connexion à Stripe: {message}',
     },
     en: {
+        cardSavedTitle: 'Card saved: nothing is charged before approval',
+        cardSavedBody: 'Your card is saved by Stripe. The first payment is taken only once our team has approved your file. If the file is refused, nothing is charged.',
+        cardDeclinedTitle: 'Your bank declined the saved card',
+        cardDeclinedBody: 'Nothing was charged ({reason}). Save another card so that we can approve your file.',
+        replaceCard: 'Save another card',
         title: 'Payment method & billing',
         subtitle: 'Manage cards, billing details and automatic charges securely.',
         cardTitle: 'Card & direct debit',
@@ -56,6 +66,11 @@ export default {
         stripeError: 'Error connecting to Stripe: {message}',
     },
     ru: {
+        cardSavedTitle: 'Карта сохранена: до одобрения ничего не списывается',
+        cardSavedBody: 'Карта сохранена в Stripe. Первый платёж будет списан только после одобрения досье нашей командой. При отказе ничего не списывается.',
+        cardDeclinedTitle: 'Банк отклонил сохранённую карту',
+        cardDeclinedBody: 'Ничего не списано ({reason}). Сохраните другую карту, чтобы мы могли одобрить досье.',
+        replaceCard: 'Сохранить другую карту',
         title: 'Способ оплаты и счета',
         subtitle: 'Управляйте картами, реквизитами и автосписаниями в безопасном режиме.',
         cardTitle: 'Карта и автосписание',

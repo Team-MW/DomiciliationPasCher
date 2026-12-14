@@ -127,7 +127,7 @@ describe('GET /api/verify-session', () => {
 
         expect(status).toBe('en_attente');
         expect(deliverEmail).toHaveBeenCalledTimes(1);
-        expect(deliverEmail).toHaveBeenCalledWith({ email: 'ada@test.fr', nom: 'Ada Lovelace' }, expect.anything());
+        expect(deliverEmail).toHaveBeenCalledWith({ email: 'ada@test.fr', nom: 'Ada Lovelace', cardSaved: false }, expect.anything());
         expect(mockRes.json).toHaveBeenLastCalledWith(expect.objectContaining({ success: true, confirmed: true }));
     });
 

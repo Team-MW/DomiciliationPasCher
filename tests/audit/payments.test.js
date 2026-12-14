@@ -207,16 +207,19 @@ describe('3. Demande publique et session Checkout : montant toujours recalculé 
         const r = await api(checkout, { body: { planId: 'physique', interval: 'year', amount: 1, unit_amount: 1, productName: 'Gratuit', email: 'evil@x.fr', metadata: { demande_id: result.id, planId: 'physique', interval: 'year' } } });
         expect(r.code).toBe(200);
         const s = ext.created[0];
-        expect(s.line_items[0].price_data).toMatchObject({ unit_amount: 1920, recurring: { interval: 'month' }, product_data: { name: 'Forfait Essentiel' } });
-        expect(s.metadata).toMatchObject({ demande_id: result.id, planId: 'essentiel', interval: 'month', email: 'j@test.fr' });
-        expect(s.allow_promotion_codes).toBe(true);
+        // Depuis le 14/12/2026 : session d'enregistrement de carte (0 € aujourd'hui) ; le montant annoncé, qui sera
+        // prélevé à la validation, est celui du catalogue pour la formule de la DEMANDE.
+        expect(s.mode).toBe('setup');
+        expect(s.line_items).toBeUndefined();
+        expect(s.metadata).toMatchObject({ demande_id: result.id, planId: 'essentiel', interval: 'month', email: 'j@test.fr', amount_ttc: '19.2' });
+        expect(s.custom_text.submit.message).toContain('19,20 € TTC (forfait Essentiel, par mois)');
     });
 
     it('checkout annuel : 276,48 € TTC pour Confort, code promo possible', async () => {
         const { result } = await data(null, 'addDemande', { clientName: 'J', email: 'j@test.fr', plan: 'Confort', extra_info: FUNNEL('j@test.fr', { offre: 'scan', frequence: 'annuel' }) });
         await api(checkout, { body: { interval: 'month', metadata: { demande_id: result.id } } });
-        expect(ext.created[0].line_items[0].price_data).toMatchObject({ unit_amount: 27648, recurring: { interval: 'year' } });
-        expect(ext.created[0].allow_promotion_codes).toBe(true);
+        expect(ext.created[0].metadata).toMatchObject({ planId: 'scan-plus', interval: 'year', amount_ttc: '276.48' });
+        expect(ext.created[0].custom_text.submit.message).toContain('276,48 € TTC (forfait Confort, par an)');
     });
 
     it('checkout refusé pour une demande déjà payée ou inexistante', async () => {
@@ -284,7 +287,7 @@ describe('4. Confirmation du paiement : course webhook / retour navigateur, reje
             [JSON.stringify({ prenom: 'O', nom: 'Ld', offre: 'notification', frequence: 'mensuel' })],
         );
         await api(checkout, { body: { metadata: { demande_id: 'req_old1' } } });
-        const billedCents = ext.created[0].line_items[0].price_data.unit_amount;
+        const billedCents = Math.round(Number(ext.created[0].metadata.amount_ttc) * 100); // montant annoncé = montant prélevé à la validation
         await fulfillCheckoutSession({ id: 'cs_old', status: 'complete', payment_status: 'paid', customer: 'cus_old', metadata: ext.created[0].metadata }, { conn: ext.conn, sendEmail: async () => {} });
         expect((await data('admin', 'traiterDemande', 'req_old1')).code).toBe(200);
         const [c] = rows('SELECT plan, extra_info FROM clients');
@@ -305,7 +308,7 @@ describe('4. Confirmation du paiement : course webhook / retour navigateur, reje
             const extra = JSON.parse(c.extra_info);
             const pricing = plans.clientPlanPricing(c.plan, extra);
             const shown = extra.frequence === 'annuel' ? pricing.ttcYear : pricing.ttcMonth;
-            expect(Math.round(shown * 100), `${plan} ${frequence}`).toBe(sess.line_items[0].price_data.unit_amount);
+            expect(Math.round(shown * 100), `${plan} ${frequence}`).toBe(Math.round(Number(sess.metadata.amount_ttc) * 100));
         }
     });
 });

@@ -46,7 +46,11 @@ async function orderPhone(session) {
 export async function buildOrder(session) {
     const email = String(session.customer_details?.email || session.metadata?.email || '').trim().toLowerCase() || null;
     const phone = toE164French(await orderPhone(session));
-    const value = Number.isFinite(Number(session.amount_total)) ? Math.round(Number(session.amount_total)) / 100 : null;
+    // Session d'enregistrement de carte : aucun montant dû aujourd'hui ; la valeur de conversion est le prix du forfait.
+    const metaAmount = Number(session.metadata?.amount_ttc);
+    const value = Number.isFinite(Number(session.amount_total)) && session.mode !== 'setup'
+        ? Math.round(Number(session.amount_total)) / 100
+        : (Number.isFinite(metaAmount) && metaAmount > 0 ? Math.round(metaAmount * 100) / 100 : null);
     return {
         transaction_id: session.id,
         value,

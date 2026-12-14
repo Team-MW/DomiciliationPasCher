@@ -1,3 +1,4 @@
+import { isCardSavedOnly } from '../shared/signupPayment.js';
 import { getStripe } from './_stripe-client.js';
 import { getDbConn } from './_db.js';
 import { getAuthUser, getOwnership, sendServerError } from './_auth.js';
@@ -74,6 +75,26 @@ export function resolveCheckoutPrice({ planId, interval, metadata = {} }) {
 const clip = (value, max = 200) => String(value ?? '').slice(0, max);
 
 /** Paramètres promo d'une session Checkout : `discounts` OU `allow_promotion_codes`, jamais les deux (règle Stripe). */
+/** Montant TTC en euros → texte « 19,20 € » (page Stripe). */
+export const euroText = (n) => `${Number(n).toFixed(2).replace('.', ',')} €`;
+
+/**
+ * Paramètres Checkout d'une inscription : enregistrement de la carte (0 € aujourd'hui), avec le montant et la
+ * périodicité annoncés noir sur blanc sur la page Stripe. `mode: 'setup'` n'accepte ni line_items ni codes promo
+ * (le code du tunnel est déjà vérifié et sera appliqué à l'abonnement).
+ */
+export function signupSetupSessionParams({ amountTtc, interval, planName, metadata }) {
+    const period = interval === 'year' ? 'par an' : 'par mois';
+    return {
+        mode: 'setup',
+        currency: 'eur',
+        setup_intent_data: { metadata },
+        custom_text: {
+            submit: { message: `Aucun prélèvement aujourd’hui. Le 1er paiement de ${euroText(amountTtc)} TTC (forfait ${planName}, ${period}) sera effectué à la validation de votre dossier par notre équipe, en général sous 24 h ouvrées. Dossier refusé : rien n’est débité.` },
+        },
+    };
+}
+
 export function promoSessionParams({ promoEligible, promotionCodeId }) {
     if (promotionCodeId) return { discounts: [{ promotion_code: promotionCodeId }] };
     return promoEligible ? { allow_promotion_codes: true } : {};
@@ -208,10 +229,13 @@ export default async function handler(req, res) {
             const conn = getDbConn();
             const found = conn ? await conn.execute('SELECT plan, email, status, extra_info FROM demandes WHERE id = ?', [demandeId]) : { rows: [] };
             const demande = found.rows?.[0];
-            if (!demande || demande.status !== 'en_attente_paiement') {
+            const extra = parseExtraInfo(demande?.extra_info);
+            // Demande en attente de validation dont la carte est seulement enregistrée (rien de prélevé) : le client peut
+            // enregistrer une AUTRE carte (carte refusée à la validation). Jamais si un abonnement existe déjà.
+            const cardReplacement = demande?.status === 'en_attente' && isCardSavedOnly(extra) && !extra.stripe_subscription_id;
+            if (!demande || (demande.status !== 'en_attente_paiement' && !cardReplacement)) {
                 return res.status(400).json({ error: 'Demande introuvable ou déjà payée' });
             }
-            const extra = parseExtraInfo(demande.extra_info);
             planId = resolvePlanId(demande.plan || extra.offre);
             interval = extra.frequence === 'annuel' ? 'year' : 'month';
             email = String(demande.email || email).trim().toLowerCase();
@@ -248,6 +272,7 @@ export default async function handler(req, res) {
             metadata = { demande_id: demandeId, planId, interval };
         }
         metadata = { ...metadata, email, clientName: clip(clientName, 120) };
+        if (price.mode === 'subscription') metadata = { ...metadata, amount_ttc: String(price.amount) };
 
         const priceData = {
             currency: 'eur',
@@ -258,13 +283,13 @@ export default async function handler(req, res) {
         if (price.mode === 'subscription') priceData.recurring = { interval };
 
         // Code promo saisi dans le tunnel : revérifié ici (le navigateur ne décide de rien).
-        const promoEligible = price.mode === 'subscription' && isPromoEligible(planId, interval);
-        const promoCode = price.mode === 'subscription' ? normalizePromoCode(req.body?.promoCode) : '';
+        const promoCode = price.mode === 'subscription' && isPromoEligible(planId, interval) ? normalizePromoCode(req.body?.promoCode) : '';
         if (promoCode) {
             const check = await checkPromo(stripe, { code: promoCode, planId, interval, email });
             if (!check.valid) return res.status(400).json({ error: check.message, code: 'PROMO_INVALID' });
             promotionCodeId = check.promotionCodeId;
-            metadata = { ...metadata, promo_code: promoCode };
+            // Le code est conservé en métadonnée : appliqué à l'abonnement créé à la validation (api/_signup-charge.js).
+            metadata = { ...metadata, promo_code: promoCode, promo_code_id: promotionCodeId };
         }
 
         // --- Client Stripe : réutiliser l'existant, sinon créer (clé d'idempotence anti double-clic) ---
@@ -293,26 +318,25 @@ export default async function handler(req, res) {
         const defaultSuccess = `${origin}/?success=true&session_id={CHECKOUT_SESSION_ID}`;
         const sessionOptions = {
             payment_method_types: ['card'],
-            line_items: [{ price_data: priceData, quantity: 1 }],
-            mode: price.mode,
             success_url: withCheckoutSessionId(sameOriginUrl(successUrl, origin, defaultSuccess), origin),
             cancel_url: sameOriginUrl(cancelUrl, origin, `${origin}/souscription`),
             metadata,
         };
 
-        // Stripe refuse `allow_promotion_codes` (même à false) dès que `discounts` est présent : on n'envoie JAMAIS
-        // les deux. Code appliqué dans le tunnel → discounts ; sinon → champ code de la page Stripe.
-        // (Panne réelle du 04/12/2026 : « You may only specify one of these parameters ».)
-        Object.assign(sessionOptions, promoSessionParams({ promoEligible, promotionCodeId }));
-        // Abonnement : moyen de paiement toujours enregistré, même avec un 1er mois à 0 € (sinon rien à prélever ensuite).
-        if (price.mode === 'subscription') sessionOptions.payment_method_collection = 'always';
+        if (price.mode === 'subscription') {
+            // Inscription : la carte est ENREGISTRÉE sans débit (mode setup). L'abonnement n'est créé, et le 1er
+            // prélèvement effectué, qu'à la validation du dossier par l'admin (api/_signup-charge.js). Un dossier refusé
+            // n'est donc jamais débité (audit du 10/12/2026, section 3). Le code promo du tunnel est conservé pour
+            // être appliqué à la création de l'abonnement.
+            Object.assign(sessionOptions, signupSetupSessionParams({ amountTtc: price.amount, interval, planName: price.catalog?.name || planId, metadata }));
+        } else {
+            sessionOptions.line_items = [{ price_data: priceData, quantity: 1 }];
+            sessionOptions.mode = 'payment';
+            sessionOptions.payment_intent_data = { metadata };
+        }
 
         if (customerId) sessionOptions.customer = customerId;
         else if (email) sessionOptions.customer_email = email;
-
-        // Copier les métadonnées sur le PaymentIntent ou l'abonnement.
-        if (price.mode === 'payment') sessionOptions.payment_intent_data = { metadata };
-        else sessionOptions.subscription_data = { metadata };
 
         const session = await stripe.checkout.sessions.create(sessionOptions);
         return res.status(200).json({ id: session.id, url: session.url });

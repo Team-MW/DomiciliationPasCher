@@ -22,6 +22,8 @@ import { ADMIN_EMAIL } from './_smtp.js';
 import { sendBrandedMail, escapeHtml, emailButton, formatEuro } from './_email-kit.js';
 import { buildAccessActivationEmail } from './_email-templates.js';
 import { clientPlanPricing } from '../shared/plans.js';
+import { computeMissingDocuments } from '../shared/documentRequest.js';
+import { isCardSavedOnly, PRE_VALIDATION_DOCUMENTS, VALIDATION_ALERT_AFTER_DAYS } from '../shared/signupPayment.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const NO_ACCOUNT_AFTER_DAYS = 3;
@@ -101,6 +103,58 @@ export async function collectHealthIssues({ conn, stripe, clerk, now = Date.now(
         } catch (err) {
             issues.push({ kind: 'check_failed', detail: `Contrôle des comptes de connexion impossible : ${err?.message || err}` });
         }
+    }
+
+    // 2 ter. Inscriptions « carte d'abord » : dossier complet qui attend la validation (donc le 1er prélèvement),
+    // ou carte refusée à la validation et toujours pas remplacée.
+    try {
+        const pending = (await conn.execute("SELECT id, clientName, email, extra_info FROM demandes WHERE status = 'en_attente' AND extra_info LIKE '%card_saved%'")).rows || [];
+        for (const d of pending) {
+            const extra = parseExtra(d.extra_info);
+            if (!isCardSavedOnly(extra)) continue;
+            const name = [extra.prenom, extra.nom].filter(Boolean).join(' ').trim() || String(d.clientName || '').replace(/\s*-?\s*📞.*$/, '').trim();
+            if (extra.card_declined_at) {
+                issues.push({ kind: 'demande_card_declined', client: name, email: d.email, detail: `Carte refusée le ${new Date(extra.card_declined_at).toLocaleDateString('fr-FR')} (${extra.card_declined_reason || 'motif inconnu'}) : le dossier reste en attente tant que le client n'a pas enregistré une autre carte.` });
+                continue;
+            }
+            const docs = (await conn.execute('SELECT name FROM documents WHERE clientId = ?', [d.id])).rows || [];
+            const missing = computeMissingDocuments(PRE_VALIDATION_DOCUMENTS, { extra, documents: docs });
+            const saved = Date.parse(extra.card_saved_at || '');
+            const days = Number.isFinite(saved) ? Math.floor((now - saved) / DAY_MS) : null;
+            if (missing.length === 0 && days !== null && days >= VALIDATION_ALERT_AFTER_DAYS) {
+                issues.push({ kind: 'demande_to_validate', client: name, email: d.email, detail: `Justificatifs complets depuis ${days} jour(s), carte enregistrée : le dossier attend votre validation (le 1er paiement sera prélevé à ce moment-là).` });
+            }
+        }
+    } catch (err) {
+        issues.push({ kind: 'check_failed', detail: `Contrôle des inscriptions en attente impossible : ${err?.message || err}` });
+    }
+
+    // 2 quater. Dossiers VALIDÉS dont le 1er paiement n'est pas encaissé (confirmation 3-D Secure jamais faite) :
+    // sans ce signalement, un client resterait actif sans avoir payé.
+    try {
+        const unpaid = (await conn.execute("SELECT id, name, email, extra_info FROM clients WHERE extra_info LIKE '%card_saved%' AND status <> 'résilié'")).rows || [];
+        for (const row of unpaid) {
+            const extra = parseExtra(row.extra_info);
+            if (!isCardSavedOnly(extra)) continue;
+            // Le client a confirmé entre-temps (abonnement actif) : la fiche passe « payée », plus d'alerte.
+            if (stripe && extra.stripe_subscription_id) {
+                try {
+                    const sub = await stripe.subscriptions.retrieve(extra.stripe_subscription_id);
+                    if (sub?.status === 'active') {
+                        const fresh = parseExtra((await conn.execute('SELECT extra_info FROM clients WHERE id = ?', [row.id])).rows?.[0]?.extra_info);
+                        const next = { ...fresh, payment_status: 'paid', paid_at: fresh.paid_at || new Date(now).toISOString() };
+                        delete next.payment_action_url;
+                        await conn.execute('UPDATE clients SET extra_info = ? WHERE id = ?', [JSON.stringify(next), row.id]);
+                        continue;
+                    }
+                } catch (err) {
+                    console.warn('[health] abonnement illisible pour', row.email, err?.message || err);
+                }
+            }
+            issues.push({ kind: 'first_payment_pending', client: row.name, email: row.email, detail: 'Dossier validé mais 1er paiement non encaissé : la banque du client demandait une confirmation. Vérifiez la facture dans Stripe et relancez le client.' });
+        }
+    } catch (err) {
+        issues.push({ kind: 'check_failed', detail: `Contrôle des premiers paiements impossible : ${err?.message || err}` });
     }
 
     // 2 bis. Dossiers créés par l'admin, carte non enregistrée : Stripe a-t-il déjà un abonnement ? (sinon, signaler)
@@ -192,6 +246,9 @@ const TITLES = {
     unverified: 'Clients bloqués par « email non vérifié »',
     no_account: 'Clients actifs sans compte de connexion',
     payment_pending: 'Lien de paiement envoyé, carte toujours non enregistrée',
+    demande_to_validate: 'Inscriptions complètes à valider (prélèvement à la validation)',
+    demande_card_declined: 'Inscriptions bloquées : carte refusée à la validation',
+    first_payment_pending: 'Dossiers validés, 1er paiement non encaissé',
     price_mismatch: 'Prix affiché différent du prix prélevé',
     stripe_missing: 'Identifiants Stripe introuvables',
     email_failed: 'Emails non envoyés (24 h)',

@@ -198,7 +198,7 @@ async function checkSubscriptionFunnel(browser, base) {
         await page.getByRole('button', { name: /continuer|suivant/i }).first().click();
         await page.waitForTimeout(400);
         await closeCoach();
-        if (!/Vérifiez et payez/.test(await text())) { fail(where, 'le récapitulatif de paiement ne s’affiche pas avec les 3 justificatifs'); return; }
+        if (!/Vérifiez et enregistrez votre carte/.test(await text())) { fail(where, 'le récapitulatif de paiement ne s’affiche pas avec les 3 justificatifs'); return; }
 
         // L'URL reflète le choix en cours (rechargement / retour de Stripe sans retour à l'ancienne formule).
         if (!/plan=essentiel/.test(page.url()) || !/frequence=mensuel/.test(page.url())) fail(where, `l’URL ne reflète pas la formule choisie (${page.url()})`);

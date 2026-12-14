@@ -75,6 +75,16 @@ export default function Overview({ mail = [], documents = [], bookings = [], cli
                 tab: 'docs',
                 cta: t('espaceClient.overview.coachGoSign'),
             };
+        } else if (status === 'actif' && extra.procurationSigned && !extra.procurationDepositedAt) {
+            // Signée sur le site mais pas remise au guichet : La Poste ne l'enregistre qu'en présence du client.
+            next = {
+                key: 'deposit',
+                title: t('espaceClient.overview.coachDepositTitle'),
+                body: t('espaceClient.overview.coachDepositBody'),
+                next: t('espaceClient.overview.coachDepositNext'),
+                tab: 'docs',
+                cta: t('espaceClient.overview.coachGoDeposit'),
+            };
         }
         if (!next) return;
         const storageKey = `dpc_ec_coach_${clientData.id}_${next.key}`;
@@ -103,7 +113,7 @@ export default function Overview({ mail = [], documents = [], bookings = [], cli
     const checklist = [
         { key: 'paid', label: t('espaceClient.overview.itemPaid'), done: extra.payment_status !== 'pending', tab: 'paiement' },
         { key: 'contract', label: t('espaceClient.overview.itemContract'), done: Boolean(extra.contractSigned), tab: 'docs' },
-        { key: 'procuration', label: t('espaceClient.overview.itemProcuration'), done: Boolean(extra.procurationSigned), tab: 'docs' },
+        { key: 'procuration', label: t('espaceClient.overview.itemProcuration'), done: Boolean(extra.procurationSigned && extra.procurationDepositedAt), tab: 'docs' },
         { key: 'docs', label: t('espaceClient.overview.itemDocs'), done: docsMissing.length === 0, tab: 'docs' },
     ];
     const doneCount = checklist.filter((c) => c.done).length;

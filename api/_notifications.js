@@ -6,7 +6,9 @@ import { fetchStripeBilling } from './_stripe-billing.js';
 import { reconcilePendingPayment } from './_payment-reconcile.js';
 import { sendBrandedMail } from './_email-kit.js';
 import { deliverEmail } from './_email-core.js';
-import { buildDocumentRequestEmail, buildMailDigestEmail, buildLeadReminderEmail, buildAccountCreatedEmail, buildReviewRequestEmail } from './_email-templates.js';
+import { buildDocumentRequestEmail, buildMailDigestEmail, buildLeadReminderEmail, buildAccountCreatedEmail, buildReviewRequestEmail, buildProcurationDepositReminderEmail } from './_email-templates.js';
+import { procurationDepositReminderDue } from '../shared/procuration.js';
+import { dueSignupDocumentReminder, PRE_VALIDATION_DOCUMENTS } from '../shared/signupPayment.js';
 import { computeMissingDocuments, dueDocumentReminder, clientUploadsSince } from '../shared/documentRequest.js';
 import { SOUSCRIPTION_LEADS_DDL, LEAD_REMINDER_OFFSETS_MS } from '../shared/emailTables.js';
 
@@ -295,6 +297,72 @@ export async function processReviewRequests({ conn, transporter, from, baseUrl, 
         }
     }
     return { reviewRequestsSent: sent };
+}
+
+export const SIGNUP_DOCUMENT_REMINDERS_PER_RUN = 50;
+
+/**
+ * Inscription « carte d'abord » : tant que la pièce d'identité et le justificatif de domicile ne sont pas déposés,
+ * le dossier ne peut pas être validé (ni prélevé). Relances à J+1, J+3, J+7 et J+14 après l'enregistrement de la carte
+ * (shared/signupPayment.js), historique dans extra_info.doc_reminders_sent de la demande.
+ */
+export async function processSignupDocuments({ conn, transporter, from, baseUrl, now = new Date() }) {
+    if (!conn || !transporter) return { signupDocumentRemindersSent: 0 };
+    const res = await conn.execute("SELECT id, clientName, email, extra_info FROM demandes WHERE status = 'en_attente' AND extra_info LIKE '%card_saved%'");
+    let sent = 0;
+    for (const d of res.rows || []) {
+        if (sent >= SIGNUP_DOCUMENT_REMINDERS_PER_RUN) break;
+        const extra = parseExtra(d.extra_info);
+        const due = dueSignupDocumentReminder(extra, now, parisDaysBetween);
+        if (!due || !d.email) continue;
+        try {
+            const docs = await conn.execute('SELECT name FROM documents WHERE clientId = ?', [d.id]);
+            const missing = computeMissingDocuments(PRE_VALIDATION_DOCUMENTS, { extra, documents: docs.rows || [] });
+            if (missing.length === 0) continue; // dossier complet : c'est à l'admin de valider (contrôle quotidien)
+            const nom = [extra.prenom, extra.nom].filter(Boolean).join(' ').trim() || String(d.clientName || '').replace(/\s*-?\s*📞.*$/, '').trim();
+            const { subject, text, html } = buildDocumentRequestEmail({ nom, missing, isCreation: false, baseUrl, reminderDay: due.day > 1 ? due.day : 0, isLast: due.isLast, preValidation: true });
+            await sendBrandedMail(transporter, { conn, from, to: d.email, clientEmail: d.email, subject, text, html, type: 'signup_documents_reminder', source: 'auto' });
+            const freshRow = (await conn.execute('SELECT extra_info FROM demandes WHERE id = ?', [d.id])).rows?.[0];
+            const fresh = freshRow ? parseExtra(freshRow.extra_info) : extra;
+            await conn.execute('UPDATE demandes SET extra_info = ? WHERE id = ?', [JSON.stringify({ ...fresh, doc_reminders_sent: [...new Set([...(fresh.doc_reminders_sent || []), ...due.covered])] }), d.id]);
+            sent++;
+        } catch (err) {
+            console.error('Cron justificatifs inscription: relance échouée pour', d.email, err.message);
+        }
+    }
+    return { signupDocumentRemindersSent: sent };
+}
+
+export const PROCURATION_REMINDERS_PER_RUN = 50;
+
+/**
+ * Procuration signée sur le site mais jamais déclarée « déposée à La Poste » : relance le client
+ * (J+7 après la signature, puis toutes les 2 semaines, 3 fois au plus — voir shared/procuration.js).
+ * Historique des envois dans extra_info.dpc_procuration_reminders (jamais modifiable par le client).
+ */
+export async function processProcurationDeposits({ conn, transporter, from, baseUrl, now = new Date() }) {
+    if (!conn || !transporter) return { procurationRemindersSent: 0 };
+    const res = await conn.execute("SELECT id, name, email, extra_info FROM clients WHERE status = 'actif' AND extra_info LIKE '%procurationSigned%'");
+    let sent = 0;
+    for (const client of res.rows || []) {
+        if (sent >= PROCURATION_REMINDERS_PER_RUN) break;
+        const extra = parseExtra(client.extra_info);
+        if (!client.email || extra.payment_status === 'pending') continue;
+        if (!procurationDepositReminderDue(extra, now, parisDaysBetween)) continue;
+        try {
+            // Le client a pu cocher la case pendant le passage du cron : on relit avant d'envoyer.
+            const latest = await readFreshExtra(conn, client.id, extra);
+            if (!procurationDepositReminderDue(latest, now, parisDaysBetween)) continue;
+            const reminderNumber = (latest.dpc_procuration_reminders || []).length + 1;
+            const { subject, text, html } = buildProcurationDepositReminderEmail({ nom: client.name, baseUrl, signedAt: latest.procurationSignedAt, reminderNumber });
+            await sendBrandedMail(transporter, { conn, from, to: client.email, clientEmail: client.email, subject, text, html, type: 'procuration_depot_reminder', source: 'auto' });
+            await mergeClientExtra(conn, client.id, latest, (e) => ({ ...e, dpc_procuration_reminders: [...(e.dpc_procuration_reminders || []), now.toISOString()] }));
+            sent++;
+        } catch (err) {
+            console.error('Cron procuration: relance échouée pour', client.email, err.message);
+        }
+    }
+    return { procurationRemindersSent: sent };
 }
 
 export async function processPendingPayments({ conn, transporter, from, baseUrl, now = new Date(), stripe = null }) {

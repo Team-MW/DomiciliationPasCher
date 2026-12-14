@@ -2,6 +2,7 @@ import logoUrl from '../assets/DomiciliationPasCher-Logo.png';
 import { parseExtraInfo, resolvePersonalAddress } from './contractLegalFields';
 import { appAlert } from '../components/AppDialog/dialogApi';
 import { DOMICILIATION_ADDRESS, COMPANY_SIRET } from '../../shared/company.js';
+import { domiciliationDistributionAddress } from '../../shared/procuration.js';
 
 /**
  * Nettoie une chaîne de caractères pour s'assurer qu'elle n'induit pas d'erreur d'encodage WinAnsi dans pdf-lib (comme les Emojis)
@@ -355,7 +356,12 @@ export const generateSignedContratBlob = (clientData, signatureDataUrl, signProo
 /**
  * Génère le blob PDF d'une Procuration Postale signée en remplissant le document officiel
  */
-export const generateSignedProcurationBlob = async (clientData, signatureDataUrl, procurationData, signProof) => {
+/** Zone de la signature manuscrite sur le formulaire La Poste (points PDF, origine en bas à gauche). */
+export const PROCURATION_SIGNATURE_BOX = Object.freeze({ x: 545, y: 84, width: 290, height: 72 });
+/** Mention « Signé électroniquement … » : sous « Le : », au-dessus du cadre réservé à La Poste. */
+export const PROCURATION_PROOF_POS = Object.freeze({ x: 230, y: 88 });
+
+export const generateSignedProcurationBlob = async (clientData, signatureDataUrl, procurationData = {}, signProof) => {
     try {
         const { PDFDocument, rgb, StandardFonts } = await import('pdf-lib');
 
@@ -376,12 +382,14 @@ export const generateSignedProcurationBlob = async (clientData, signatureDataUrl
         const extra = getClientExtraInfo(clientData);
         const clientName = extra.nom ? `${extra.prenom} ${extra.nom}` : (clientData.name || 'Le Dirigeant');
 
-        // Parse Mandant address fields
-        const pRemise = procurationData.pointRemise || '';
-        const pComplement = procurationData.complementAdresse || '';
-        const pVoie = procurationData.adresseVoie || '';
-        const pLieuDit = procurationData.lieuDit || '';
-        const pCodePostalVille = procurationData.codePostalVille || '';
+        // Adresse de distribution du client : celle de la domiciliation (c'est là que La Poste distribue son courrier).
+        // Les anciennes procurations où le client avait saisi une adresse gardent le texte signé.
+        const distribution = procurationData.adresseVoie ? procurationData : { ...domiciliationDistributionAddress(), pointRemise: procurationData.pointRemise || '', lieuDit: procurationData.lieuDit || '' };
+        const pRemise = distribution.pointRemise || '';
+        const pComplement = (distribution.complementAdresse || '').replace(/[âÂ]/g, 'A').replace(/,/g, ''); // BATIMENT B LOT 308, comme la ligne prestataire
+        const pVoie = distribution.adresseVoie || '';
+        const pLieuDit = distribution.lieuDit || '';
+        const pCodePostalVille = distribution.codePostalVille || '';
 
         // Prepare text values
         const mandantNom = clientData.company ? clientData.company.toUpperCase() : (extra.nom || clientData.name || '').toUpperCase();
@@ -458,16 +466,20 @@ export const generateSignedProcurationBlob = async (clientData, signatureDataUrl
         page1.drawText(cleanForPdf(placeStr), { x: 55, y: 111.7, size: 9, font: helveticaFont, color: rgb(0, 0, 0) });
         page1.drawText(cleanForPdf(dateStr), { x: 235, y: 111.7, size: 9, font: helveticaFont, color: rgb(0, 0, 0) });
 
-        // 5. Signature du Client
+        // 5. Signature du Client : la colonne libre à droite de « Signature du Client : », du haut du cadre
+        // « Partie à remplir par La Poste » (y ≈ 83) jusqu'à la ligne « Pays » du prestataire (y ≈ 164).
+        // Avant : 120 × 35 pt, illisible. Proportions de l'image conservées, bas de la signature sur la case.
         if (signatureImage) {
+            const box = { width: PROCURATION_SIGNATURE_BOX.width, height: PROCURATION_SIGNATURE_BOX.height };
+            const fitted = typeof signatureImage.scaleToFit === 'function' ? signatureImage.scaleToFit(box.width, box.height) : box;
             page1.drawImage(signatureImage, {
-                x: 520,
-                y: 93, // Moved up slightly from 85
-                width: 120,
-                height: 35
+                x: PROCURATION_SIGNATURE_BOX.x,
+                y: PROCURATION_SIGNATURE_BOX.y,
+                width: fitted.width,
+                height: fitted.height
             });
 
-            // Encart preuve de signature
+            // Encart preuve de signature : sous « Le : », au-dessus du cadre La Poste, à gauche de la signature.
             if (signProof) {
                 const dateObj = new Date(signProof.signedAt);
                 const pDate = dateObj.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -475,52 +487,23 @@ export const generateSignedProcurationBlob = async (clientData, signatureDataUrl
                 const proofText = `Signé électroniquement par ${cleanForPdf(signProof.signeeName || fullName)} le ${pDate} à ${pTime} depuis l'IP ${signProof.ipAddress}`;
 
                 page1.drawText(proofText, {
-                    x: 430,
-                    y: 80,
-                    size: 6,
+                    x: PROCURATION_PROOF_POS.x,
+                    y: PROCURATION_PROOF_POS.y,
+                    size: 5.5,
                     font: helveticaFont,
                     color: rgb(0.2, 0.2, 0.2)
                 });
             }
         }
 
-        // 6. La Poste section (Partie à remplir par La Poste)
-        const idP = (procurationData.typePiece || "Carte d'Identité").toUpperCase();
-        const idNum = (procurationData.numeroPiece || '').toUpperCase();
-        const idDelivrance = (procurationData.dateDelivrance || '').toUpperCase();
-        const idAuth = (procurationData.autoriteDelivrance || '').toUpperCase();
-
-        const clientIdVal = clientData.company || clientData.id || '';
-        const clientSiret = (procurationData.siret || clientData.siret || '').replace(/\D/g, ''); // Extract only digits
-        const clientSiren = (procurationData.siren || '').replace(/\D/g, ''); // Extract only digits
-
-        // Helper specifically for bottom boxes which are slightly wider
-        function drawInBottomBoxes(text, startX, startY, fontObj, size, maxLen = 15) {
-            if (!text) return;
-            const cleaned = cleanForPdf(text.toString().toUpperCase());
-            const bottomBoxWidth = 14.28; // Increased slightly from 14.1 for better spacing match
-            for (let i = 0; i < cleaned.length && i < maxLen; i++) {
-                page1.drawText(cleaned[i], {
-                    x: startX + (i * bottomBoxWidth) + 3,
-                    y: startY + 2.5, // Moved down slightly from 3.5 to center vertically
-                    size: size,
-                    font: fontObj,
-                    color: rgb(0, 0, 0)
-                });
-            }
-        }
-
-        // N° Dossier
-        drawInBottomBoxes(clientSiren || clientIdVal, 211.5, 70, helveticaFont, 9, 15);
-        drawInBottomBoxes('101512531', 646.5, 70, helveticaFont, 9, 15);
-
-        // N° SIRET / SIREN (Utilise les petites cases standard, centrage parfait)
+        // 6. N° SIRET du client et du prestataire (cases en haut de chaque section)
+        const clientSiret = (procurationData.siret || clientData.siret || '').replace(/\D/g, ''); // chiffres seulement
         drawInBoxes(clientSiret, 654.5, 513, helveticaFont, 9, 14); // Client SIRET
         drawInBoxes(COMPANY_SIRET, 654.5, 304, helveticaFont, 9, 14); // Prestataire : SIRET complet (14 chiffres) dans les cases SIRET
 
-        page1.drawText(cleanForPdf(idP + (idNum ? ' N° ' + idNum : '')), { x: 165, y: 41, size: 8, font: helveticaFont, color: rgb(0, 0, 0) });
-        page1.drawText(cleanForPdf(idDelivrance), { x: 465, y: 41, size: 8, font: helveticaFont, color: rgb(0, 0, 0) });
-        page1.drawText(cleanForPdf(idAuth), { x: 650, y: 41, size: 8, font: helveticaFont, color: rgb(0, 0, 0) });
+        // 7. « Partie à remplir par La Poste » (n° de dossier, pièce d'identité produite, délivrée le / par) :
+        // laissée VIDE. C'est l'agent de La Poste qui la complète au guichet, au vu de la pièce originale
+        // (audit du 10/12/2026). Les informations de la pièce restent enregistrées dans la fiche du client.
 
         const pdfBytes = await pdfDoc.save();
         return new Blob([pdfBytes], { type: 'application/pdf' });

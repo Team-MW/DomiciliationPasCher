@@ -62,7 +62,7 @@ const PICKUP_HTML = `Retrait du lundi au vendredi, de 9 h à 18 h, uniquement su
 
 /* ---------- Document à joindre (statuts / Kbis) ---------- */
 
-export function buildDocumentRequestEmail({ nom, missing, isCreation, contractSignedAt, baseUrl, reminderDay, isLast }) {
+export function buildDocumentRequestEmail({ nom, missing, isCreation, contractSignedAt, baseUrl, reminderDay, isLast, preValidation = false }) {
     const docs = formatDocumentList(missing);
     const docsInline = docs.toLowerCase().replace(/kbis/g, 'Kbis');
     const several = (missing || []).length > 1;
@@ -87,13 +87,16 @@ export function buildDocumentRequestEmail({ nom, missing, isCreation, contractSi
         : `${missingLabel.charAt(0).toUpperCase()}${missingLabel.slice(1)} pour finaliser votre domiciliation`;
     const justif = several ? 'ces justificatifs' : 'ce justificatif';
 
-    const text = `${greetingText(nom)}\n\n${reminderLine ? `${reminderLine}\n\n` : ''}Votre dossier de domiciliation est validé. Pour le finaliser, il nous manque : ${docsInline}.\n\nEn tant que domiciliataire agréé, nous sommes légalement tenus de conserver ${justif} dans votre dossier (articles R123-168 et suivants du Code de commerce).${deadlineText ? `\n\n${deadlineText}` : ''}\n\nDéposez-${it} dans votre espace client, rubrique « Mes documents » : ${uploadUrl}\n\n${signatureText()}`;
+    const opening = preValidation
+        ? `Votre inscription est enregistrée (carte enregistrée, aucun prélèvement). Pour que nous puissions VALIDER votre dossier, il nous manque : ${docsInline}.`
+        : `Votre dossier de domiciliation est validé. Pour le finaliser, il nous manque : ${docsInline}.`;
+    const text = `${greetingText(nom)}\n\n${reminderLine ? `${reminderLine}\n\n` : ''}${opening}\n\nEn tant que domiciliataire agréé, nous sommes légalement tenus de conserver ${justif} dans votre dossier (articles R123-168 et suivants du Code de commerce).${deadlineText ? `\n\n${deadlineText}` : ''}\n\nDéposez-${it} dans votre espace client, rubrique « Mes documents » : ${uploadUrl}\n\n${signatureText()}`;
 
     const html = `
         ${heading(several ? 'Il manque des documents' : 'Il manque un document')}
         <p>${greetingHtml(nom)}</p>
         ${reminderLine ? `<p><strong>${escapeHtml(reminderLine)}</strong></p>` : ''}
-        <p>Votre dossier de domiciliation est validé. Pour le finaliser, il nous manque :</p>
+        <p>${preValidation ? 'Votre inscription est enregistrée (carte enregistrée, aucun prélèvement). Pour que nous puissions <strong>valider</strong> votre dossier, il nous manque :' : 'Votre dossier de domiciliation est validé. Pour le finaliser, il nous manque :'}</p>
         ${infoBox(`<strong style="font-size:16px;">${escapeHtml(docs)}</strong>`)}
         <p>Pourquoi ? En tant que domiciliataire agréé, nous sommes <strong>légalement tenus</strong> de conserver ${justif} dans votre dossier (articles R123-168 et suivants du Code de commerce).</p>
         ${deadlineText ? `<p>${escapeHtml(deadlineText)}</p>` : ''}
@@ -274,18 +277,29 @@ export function buildAccountCreatedEmail({ nom, email, planName, frequence, payU
 
 /* ---------- Bienvenue (paiement de la souscription confirmé) ---------- */
 
-export function buildWelcomeEmail({ nom, baseUrl, email }) {
+export function buildWelcomeEmail({ nom, baseUrl, email, cardSaved = false }) {
     const subject = 'Bienvenue chez Domiciliation Pas Cher : prochaines étapes';
-    const steps = [
-        ['Vérification de votre dossier', 'notre équipe contrôle votre demande. Vous recevrez un email dès sa validation.'],
-        ['Pièces justificatives', 'complétez si besoin votre dossier depuis votre espace client, rubrique « Mes documents » (pièce d\'identité, justificatif de domicile de moins de 3 mois, statuts, extrait Kbis).'],
-        ['Signature du contrat', 'signez électroniquement votre contrat de domiciliation depuis la même rubrique.'],
-    ];
-    const text = `${greetingText(nom)}\n\nMerci pour votre souscription : votre paiement est confirmé.\n\nVos prochaines étapes :\n${steps.map(([t, d], i) => `${i + 1}. ${t} : ${d}`).join('\n')}\n\n${accessBlockText(baseUrl, email)}\n\n${signatureText()}`;
+    // Depuis le 14/12/2026 : carte enregistrée sans débit, justificatifs déposés dans l'espace client, 1er paiement à la validation.
+    const steps = cardSaved
+        ? [
+            ['Déposez vos justificatifs', 'depuis votre espace client, rubrique « Mes documents » : pièce d\'identité (recto et verso) et justificatif de domicile de moins de 3 mois. Ajoutez vos statuts ou votre extrait Kbis si vous les avez déjà.'],
+            ['Vérification de votre dossier', 'notre équipe le contrôle, en général sous 24 h ouvrées après réception des pièces. Vous recevrez un email dès sa validation.'],
+            ['Premier paiement', 'il est prélevé sur la carte enregistrée uniquement à la validation. Dossier refusé : rien n\'est débité.'],
+            ['Signature du contrat', 'une fois le dossier validé, signez électroniquement votre contrat de domiciliation depuis la même rubrique.'],
+        ]
+        : [
+            ['Vérification de votre dossier', 'notre équipe contrôle votre demande. Vous recevrez un email dès sa validation.'],
+            ['Pièces justificatives', 'complétez si besoin votre dossier depuis votre espace client, rubrique « Mes documents » (pièce d\'identité, justificatif de domicile de moins de 3 mois, statuts, extrait Kbis).'],
+            ['Signature du contrat', 'signez électroniquement votre contrat de domiciliation depuis la même rubrique.'],
+        ];
+    const intro = cardSaved
+        ? 'Merci pour votre inscription : votre carte est enregistrée et aucun montant n\'a été prélevé.'
+        : 'Merci pour votre souscription : votre paiement est confirmé.';
+    const text = `${greetingText(nom)}\n\n${intro}\n\nVos prochaines étapes :\n${steps.map(([t, d], i) => `${i + 1}. ${t} : ${d}`).join('\n')}\n\n${accessBlockText(baseUrl, email)}\n\n${signatureText()}`;
     const html = `
         ${heading('Bienvenue chez Domiciliation Pas Cher')}
         <p>${greetingHtml(nom)}</p>
-        <p>Merci pour votre souscription : votre paiement est confirmé.</p>
+        <p>${escapeHtml(intro)}</p>
         <p><strong>Vos prochaines étapes :</strong></p>
         <ol style="padding-left:20px;">
             ${steps.map(([t, d]) => `<li style="margin-bottom:6px;"><strong>${escapeHtml(t)}</strong> : ${escapeHtml(d)}</li>`).join('\n            ')}
@@ -297,15 +311,23 @@ export function buildWelcomeEmail({ nom, baseUrl, email }) {
 
 /* ---------- Dossier validé ---------- */
 
-export function buildApprovalEmail({ nom, baseUrl, email }) {
+export function buildApprovalEmail({ nom, baseUrl, email, amountCharged, frequence, paymentActionUrl }) {
     const url = withProof(clientSpace(baseUrl), email);
     const subject = 'Votre dossier de domiciliation est validé';
     const addressText = DOMICILIATION_ADDRESS_LINES.join('\n');
-    const text = `${greetingText(nom)}\n\nBonne nouvelle : votre dossier de domiciliation est validé.\n\nVotre adresse de domiciliation, à communiquer en entier à vos correspondants (précédée du nom de votre société), bâtiment et lot compris :\n\n${addressText}\n\nSans le bâtiment et le numéro de lot, votre courrier risque de ne pas être distribué.\n\nDepuis votre espace client, vous consultez vos documents et suivez la réception de votre courrier : ${url}\n${accessBlockText(baseUrl, email)}\n\nMerci pour votre confiance.\n\n${signatureText()}`;
+    // Inscription « carte d'abord » : le 1er paiement est prélevé à la validation ; on le dit, montant compris.
+    const period = frequence === 'annuel' ? 'pour la première année' : 'pour le premier mois';
+    const paymentLine = paymentActionUrl
+        ? `Votre banque demande une confirmation pour le premier paiement${Number.isFinite(Number(amountCharged)) ? ` de ${formatEuro(amountCharged)} TTC` : ''} : confirmez-le ici : ${paymentActionUrl}`
+        : (Number.isFinite(Number(amountCharged)) ? `Le premier paiement de ${formatEuro(amountCharged)} TTC ${period} a été prélevé aujourd'hui sur la carte enregistrée lors de votre inscription.` : '');
+    const text = `${greetingText(nom)}\n\nBonne nouvelle : votre dossier de domiciliation est validé.${paymentLine ? `\n\n${paymentLine}` : ''}\n\nVotre adresse de domiciliation, à communiquer en entier à vos correspondants (précédée du nom de votre société), bâtiment et lot compris :\n\n${addressText}\n\nSans le bâtiment et le numéro de lot, votre courrier risque de ne pas être distribué.\n\nDepuis votre espace client, vous consultez vos documents et suivez la réception de votre courrier : ${url}\n${accessBlockText(baseUrl, email)}\n\nMerci pour votre confiance.\n\n${signatureText()}`;
     const html = `
         ${heading('Votre dossier est validé')}
         <p>${greetingHtml(nom)}</p>
         <p>Bonne nouvelle : votre dossier de domiciliation est <strong>validé</strong>.</p>
+        ${paymentActionUrl
+            ? `${alertBox(`Votre banque demande une confirmation pour le premier paiement${Number.isFinite(Number(amountCharged)) ? ` de <strong>${escapeHtml(formatEuro(amountCharged))} TTC</strong>` : ''}.`)}${emailButton(paymentActionUrl, 'Confirmer mon paiement', '#ea580c')}`
+            : (paymentLine ? `<p>${escapeHtml(paymentLine)}</p>` : '')}
         <p>Votre adresse de domiciliation, à communiquer <strong>en entier</strong> à vos correspondants (précédée du nom de votre société) :</p>
         ${infoBox(DOMICILIATION_ADDRESS_LINES.map(escapeHtml).join('<br>'))}
         <p style="font-size:14px;">Sans le bâtiment et le numéro de lot, votre courrier risque de ne pas être distribué.</p>
@@ -313,6 +335,41 @@ export function buildApprovalEmail({ nom, baseUrl, email }) {
         ${emailButton(url, 'Accéder à mon espace client')}
         <p style="font-size:14px;color:#475569;text-align:center;margin-top:-12px;">Pas encore d’accès ? <a href="${escapeHtml(signupUrl(baseUrl, email))}" style="color:#1A56DB;">Créez-le ici</a> avec l’adresse <strong>${escapeHtml(normEmail(email) || 'de votre souscription')}</strong>.</p>
         <p>Merci pour votre confiance.</p>
+        ${signatureHtml()}`;
+    return { subject, text, html };
+}
+
+/* ---------- Dossier refusé (inscription carte d'abord : rien n'a été prélevé) ---------- */
+
+export function buildDemandeRefusedEmail({ nom, reason }) {
+    const subject = 'Votre demande de domiciliation n’a pas pu être acceptée';
+    const why = String(reason ?? '').trim();
+    const text = `${greetingText(nom)}\n\nAprès examen, nous ne pouvons pas donner suite à votre demande de domiciliation.${why ? `\n\nMotif : ${why}` : ''}\n\nAucun montant n'a été prélevé : la carte enregistrée lors de votre inscription a été supprimée et aucun abonnement n'a été créé.\n\nSi vous pensez qu'il s'agit d'une erreur ou souhaitez des précisions, répondez simplement à cet email ou appelez-nous au ${PHONE_DISPLAY}.\n\n${signatureText()}`;
+    const html = `
+        ${heading('Demande de domiciliation non acceptée')}
+        <p>${greetingHtml(nom)}</p>
+        <p>Après examen, nous ne pouvons pas donner suite à votre demande de domiciliation.</p>
+        ${why ? infoBox(`<strong>Motif :</strong> ${escapeMultiline(why)}`) : ''}
+        <p><strong>Aucun montant n'a été prélevé</strong> : la carte enregistrée lors de votre inscription a été supprimée et aucun abonnement n'a été créé.</p>
+        <p>Si vous pensez qu'il s'agit d'une erreur ou souhaitez des précisions, répondez simplement à cet email ou appelez-nous au <a href="${PHONE_HREF}">${PHONE_DISPLAY}</a>.</p>
+        ${signatureHtml()}`;
+    return { subject, text, html };
+}
+
+/* ---------- Carte refusée au moment de la validation ---------- */
+
+export function buildCardDeclinedEmail({ nom, baseUrl, reason }) {
+    const url = clientSpace(baseUrl, 'paiement');
+    const subject = 'Votre dossier est prêt : il manque un moyen de paiement valide';
+    const why = String(reason ?? '').trim();
+    const text = `${greetingText(nom)}\n\nVotre dossier de domiciliation a été examiné et peut être validé, mais le premier paiement n'a pas pu être effectué : votre banque a refusé la carte enregistrée${why ? ` (${why})` : ''}.\n\nRien n'a été prélevé. Pour finaliser, enregistrez une autre carte depuis votre espace client (rubrique Paiement) : ${url}\n\nNous validerons ensuite votre dossier et vous recevrez votre attestation.\n\nUne question ? Répondez à cet email ou appelez-nous au ${PHONE_DISPLAY}.\n\n${signatureText()}`;
+    const html = `
+        ${heading('Il manque un moyen de paiement valide')}
+        <p>${greetingHtml(nom)}</p>
+        <p>Votre dossier de domiciliation a été examiné et peut être validé, mais le premier paiement n'a pas pu être effectué : votre banque a refusé la carte enregistrée${why ? ` (${escapeHtml(why)})` : ''}.</p>
+        ${alertBox('Rien n’a été prélevé. Enregistrez une autre carte pour que nous puissions valider votre dossier.')}
+        ${emailButton(url, 'Enregistrer une autre carte')}
+        <p>Une question ? Répondez à cet email ou appelez-nous au <a href="${PHONE_HREF}">${PHONE_DISPLAY}</a>.</p>
         ${signatureHtml()}`;
     return { subject, text, html };
 }
@@ -356,15 +413,49 @@ export function buildNewMessageEmail({ nom, content, baseUrl }) {
 
 export const LA_POSTE_PROCURATION_URL = 'https://www.laposte.fr/donner-procuration/informations-mandant';
 
-export function buildProcurationEmail({ nom }) {
-    const subject = 'Procuration postale : une démarche à faire de votre côté';
-    const text = `${greetingText(nom)}\n\nPour que nous puissions réceptionner vos courriers recommandés, une procuration postale à notre nom est nécessaire.\n\nCette démarche se fait en ligne, en quelques minutes, sur le site officiel de La Poste : ${LA_POSTE_PROCURATION_URL}\n\n${signatureText()}`;
+/** Étapes du dépôt au guichet (communes à l'accusé de signature et aux relances). */
+const PROCURATION_STEPS = [
+    'Imprimez le formulaire de procuration signé (PDF téléchargeable depuis l’onglet Documents de votre espace client).',
+    'Déposez-le dans un bureau de poste, avec votre pièce d’identité ORIGINALE : la procuration se signe en présence d’un agent de La Poste.',
+    'De retour sur votre espace client, cochez « Je l’ai déposée à La Poste » pour arrêter les rappels.',
+];
+const procurationStepsHtml = () => `<ol style="padding-left:20px;margin:12px 0;">${PROCURATION_STEPS.map((step) => `<li style="margin:6px 0;">${escapeHtml(step)}</li>`).join('')}</ol>`;
+const procurationStepsText = () => PROCURATION_STEPS.map((step, i) => `${i + 1}. ${step}`).join('\n');
+const PROCURATION_WHY = 'Sans procuration enregistrée par La Poste, vos lettres recommandées (impôts, tribunal, URSSAF…) nous sont refusées et repartent chez l’expéditeur.';
+
+/** Accusé envoyé juste après la signature sur le site : la démarche n'est PAS finie, il reste le dépôt au guichet. */
+export function buildProcurationEmail({ nom, baseUrl = '' }) {
+    const url = baseUrl ? clientSpace(baseUrl, 'docs') : '';
+    const subject = 'Procuration postale : dernière étape, le dépôt à La Poste';
+    const text = `${greetingText(nom)}\n\nVotre procuration postale est signée. Il reste une étape, obligatoire, à faire de votre côté :\n\n${procurationStepsText()}\n\n${PROCURATION_WHY}\n\n${url ? `Mon espace client : ${url}\n\n` : ''}Informations de La Poste : ${LA_POSTE_PROCURATION_URL}\n\n${signatureText()}`;
     const html = `
-        ${heading('Procuration postale à mettre en place')}
+        ${heading('Dernière étape : déposez votre procuration à La Poste')}
         <p>${greetingHtml(nom)}</p>
-        <p>Pour que nous puissions réceptionner vos <strong>courriers recommandés</strong>, une procuration postale à notre nom est nécessaire.</p>
-        <p>Cette démarche se fait en ligne, en quelques minutes, sur le site officiel de La Poste :</p>
-        ${emailButton(LA_POSTE_PROCURATION_URL, 'Faire ma procuration sur laposte.fr')}
+        <p>Votre procuration postale est signée. Il reste <strong>une étape, obligatoire</strong>, à faire de votre côté :</p>
+        ${procurationStepsHtml()}
+        ${alertBox(escapeHtml(PROCURATION_WHY))}
+        ${url ? emailButton(url, 'Ouvrir mon espace client') : ''}
+        <p style="font-size:13px;color:#64748b;">Informations de La Poste : <a href="${LA_POSTE_PROCURATION_URL}">${LA_POSTE_PROCURATION_URL}</a></p>
+        ${signatureHtml()}`;
+    return { subject, text, html };
+}
+
+/** Relance automatique tant que la procuration signée n'est pas déclarée déposée (cron quotidien). */
+export function buildProcurationDepositReminderEmail({ nom, baseUrl = '', signedAt, reminderNumber = 1 }) {
+    const url = baseUrl ? clientSpace(baseUrl, 'docs') : '';
+    const since = signedAt ? ` le ${formatDate(signedAt)}` : '';
+    const subject = reminderNumber > 1
+        ? 'Rappel : votre procuration postale n’est toujours pas déposée à La Poste'
+        : 'Rappel : avez-vous déposé votre procuration à La Poste ?';
+    const text = `${greetingText(nom)}\n\nVous avez signé votre procuration postale${since}, mais elle n'est pas encore marquée comme déposée à La Poste.\n\n${PROCURATION_WHY}\n\n${procurationStepsText()}\n\n${url ? `Mon espace client : ${url}\n\n` : ''}Déjà fait ? Cochez simplement « Je l’ai déposée à La Poste » dans votre espace client et vous ne recevrez plus ce rappel.\n\n${signatureText()}`;
+    const html = `
+        ${heading('Votre procuration postale attend d’être déposée')}
+        <p>${greetingHtml(nom)}</p>
+        <p>Vous avez signé votre procuration postale${escapeHtml(since)}, mais elle n'est pas encore marquée comme <strong>déposée à La Poste</strong>.</p>
+        ${alertBox(escapeHtml(PROCURATION_WHY))}
+        ${procurationStepsHtml()}
+        ${url ? emailButton(url, 'Ouvrir mon espace client') : ''}
+        <p style="font-size:13px;color:#64748b;">Déjà fait ? Cochez simplement « Je l’ai déposée à La Poste » dans votre espace client et vous ne recevrez plus ce rappel.</p>
         ${signatureHtml()}`;
     return { subject, text, html };
 }

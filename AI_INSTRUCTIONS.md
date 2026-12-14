@@ -491,6 +491,34 @@ Une ligne par piège découvert : date, ce qui s'est passé, la règle qui en d�
   recopier les deux fichiers ET réaligner `/cgv` (CGV.jsx) et `contractBuilderCurrent.js` sur le texte.
   Liens : pied de page (« CGV en PDF »), page /cgv, espace client (onglet Documents + bas du menu).
   Accueil : « dès 12,80 € HT/mois » toujours accompagné de « en paiement annuel ».
+- **14/12 (audit du 10/12, priorité 2 — carte d'abord, prélèvement à la validation)** : suivi global dans
+  `AUDIT_2026-12-10_SUIVI.md`. Le tunnel crée une session Checkout `mode: 'setup'` (`signupSetupSessionParams` : 0 €
+  aujourd'hui, montant annoncé dans `custom_text`, pas de line_items ni de codes promo Stripe ; le code du tunnel est
+  gardé dans `metadata.promo_code_id`). Retour/webhook : `confirmDemandePayment(..., { session })` pose
+  `payment_status: 'card_saved'` (`cardSavedPatch`, sans `paid_at`). Validation (`traiterDemande`) :
+  `chargeSignupSubscription` (api/_signup-charge.js) crée d'abord le PRIX (`prices.create` + `product_data` : subscriptions.create
+  refuse `price_data.product_data`, seul Checkout l'accepte), puis l'abonnement avec `error_if_incomplete` + clé d'idempotence
+  `signup-sub-<demande>-<carte>` ; carte refusée → `SignupPaymentDeclined`, demande inchangée + email `card_declined` ;
+  3-D Secure → abonnement incomplet + lien dans l'email de validation. Refus : `refuserDemande` (carte détachée via
+  `releaseSavedCard`, email `demande_refusee`, suppression). Justificatifs avant validation : kinds `identite` /
+  `justificatif` dans `computeMissingDocuments`, relances `processSignupDocuments` (J+1/3/7/14), alertes du contrôle
+  quotidien (`demande_to_validate`, `demande_card_declined`). Les anciennes sessions payées (mode subscription) restent
+  traitées comme avant. NE PAS remettre de période d'essai Stripe : la page afficherait « X jours gratuits ».
+  Tests : `signupCardFirst` (28), `checkout`, `audit/payments`.
+- **13/12 (audit du 10/12, point 1.5 — procuration postale)** : la signature sur le site ne suffit pas, La Poste exige
+  le dépôt au guichet avec la pièce originale. Nouveau statut `extra_info.procurationDepositedAt` (date posée par le
+  serveur dans update-client-extra, client ou admin ; 409 si pas signée). Règles dans `shared/procuration.js`
+  (`procurationStatus`, `validateProcurationForm`, `defaultProcurationForm`, `procurationDepositReminderDue`).
+  Espace client : après signature, bloc « Dernière étape : imprimez et déposez à La Poste » + bouton « Je l'ai déposée »
+  (annulable) ; formulaire prérempli (naissance, SIRET de l'inscription), SIRET 14 chiffres obligatoire, date de
+  délivrance ≤ aujourd'hui, adresse de distribution = adresse de domiciliation en lecture seule (plus de SIREN séparé).
+  PDF (`generateSignedProcurationBlob`) : cadre « Partie à remplir par La Poste » laissé VIDE (plus de n° de dossier ni
+  de pièce), adresse de domiciliation dans la section client, signature 290 × 72 pt (`PROCURATION_SIGNATURE_BOX`),
+  preuve sous « Le : » (`PROCURATION_PROOF_POS`). Email `procuration_postale` réécrit (étapes du dépôt) ; relance
+  `procuration_depot_reminder` par `processProcurationDeposits` (cron quotidien : J+7 puis toutes les 2 semaines, 3 max,
+  historique `dpc_procuration_reminders`). Checklist/coach de l'accueil client et fiche admin (badge « À déposer »,
+  bouton « Marquer comme déposée ») suivent ce statut. Tests `procurationDeposit`, `procurationDocs`, `pdfContent`.
+  Pour relire le PDF : générer un exemple via vite-node (voir scripts/maintenance/generate-procuration-sample.js).
 - **13/12 (audit du 10/12, point 1.1 — erreurs du tunnel)** : dans Souscription.jsx, `set()` efface l'erreur du champ
   modifié (`clearErrors`, correspondance fichier → clé d'erreur via `DOCUMENT_ERROR_KEY`) : plus de « Requis » fantôme
   sous un champ rempli. Email vide → « Requis », mal formé → « Adresse email invalide (ex. : nom@exemple.fr) ».

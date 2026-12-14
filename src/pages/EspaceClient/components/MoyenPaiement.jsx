@@ -4,6 +4,9 @@ import { adminDataService } from '../../../services/adminDataService';
 import { Icons } from './Icons';
 import { useTranslation } from '../../../i18n/LanguageContext';
 import { appAlert } from '../../../components/AppDialog/dialogApi';
+import { handleCheckout } from '../../../utils/stripe';
+import { isCardSavedOnly } from '../../../../shared/signupPayment.js';
+import { resolvePlanId } from '../../../data/plans.js';
 
 export default function MoyenPaiement({ clientData, setClientData }) {
         const { t } = useTranslation();
@@ -101,8 +104,43 @@ export default function MoyenPaiement({ clientData, setClientData }) {
         }
     };
 
+    // Inscription « carte d'abord » pas encore validée : rien n'est prélevé ; si la banque a refusé la carte au moment
+    // de la validation, le client en enregistre une autre ici (nouvelle session Stripe pour la même demande).
+    const pendingExtra = parseExtraInfo(clientData?.extra_info);
+    const cardOnly = Boolean(clientData?.isTemporary) && isCardSavedOnly(pendingExtra) && !pendingExtra.stripe_subscription_id;
+    const [replacing, setReplacing] = useState(false);
+    const handleReplaceCard = async () => {
+        if (replacing) return;
+        setReplacing(true);
+        try {
+            await handleCheckout(
+                resolvePlanId(clientData.plan || pendingExtra.offre), 0, '', pendingExtra.frequence === 'annuel' ? 'year' : 'month',
+                null, `${window.location.origin}/app/espace-client?tab=paiement`, clientData.email, clientData.name || '', { demande_id: clientData.id },
+            );
+        } catch (err) {
+            console.error('Nouvelle carte :', err);
+            setReplacing(false);
+            appAlert(err?.message || t('espaceClient.payment.stripeError'));
+        }
+    };
+
     return (
         <div className="ec-tab-animate" style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
+            {cardOnly && (
+                <div data-testid="card-saved-banner" style={{ background: pendingExtra.card_declined_at ? '#fef2f2' : '#eff6ff', border: `1.5px solid ${pendingExtra.card_declined_at ? '#fecaca' : '#bfdbfe'}`, borderRadius: '14px', padding: '18px 20px' }}>
+                    <div style={{ fontWeight: 800, fontSize: '15px', color: pendingExtra.card_declined_at ? '#b91c1c' : '#1e40af' }}>
+                        {pendingExtra.card_declined_at ? t('espaceClient.payment.cardDeclinedTitle') : t('espaceClient.payment.cardSavedTitle')}
+                    </div>
+                    <p style={{ margin: '6px 0 0', fontSize: '13.5px', lineHeight: 1.6, color: '#334155' }}>
+                        {pendingExtra.card_declined_at
+                            ? t('espaceClient.payment.cardDeclinedBody').replace('{reason}', pendingExtra.card_declined_reason || '')
+                            : t('espaceClient.payment.cardSavedBody')}
+                    </p>
+                    <button type="button" onClick={handleReplaceCard} disabled={replacing} style={{ marginTop: '12px', padding: '10px 16px', borderRadius: '10px', border: 'none', background: pendingExtra.card_declined_at ? '#dc2626' : '#1d4ed8', color: 'white', fontWeight: 700, fontSize: '13.5px', cursor: replacing ? 'wait' : 'pointer', opacity: replacing ? 0.7 : 1 }}>
+                        {t('espaceClient.payment.replaceCard')}
+                    </button>
+                </div>
+            )}
             {/* Header */}
             <div className="tab-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px' }}>
                 <div>

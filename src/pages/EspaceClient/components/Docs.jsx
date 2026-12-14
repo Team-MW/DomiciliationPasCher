@@ -14,6 +14,8 @@ import { appAlert, appConfirm } from '../../../components/AppDialog/dialogApi';
 /** Documents fournis par le Domiciliataire (public/documents/). */
 const REF_DOCS = { cgv: '/documents/CGV_domiciliation.pdf', contract: '/documents/Contrat_domiciliation_modele.pdf' };
 import { sendAdminDocumentUploadedEmail } from '../../../utils/emailService';
+import { defaultProcurationForm, validateProcurationForm, normalizeProcurationData, todayIso } from '../../../../shared/procuration.js';
+import { DOMICILIATION_ADDRESS_ONE_LINE } from '../../../../shared/company.js';
 
 
 /**
@@ -106,10 +108,11 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
     const [procSignStatus, setProcSignStatus] = useState(null);
     const [isUploadingKbis, setIsUploadingKbis] = useState(false);
     const [localKbisUrl, setLocalKbisUrl] = useState(null);
-    const [procurationFormData, setProcurationFormData] = useState({
-        lieuNaissance: '', dateNaissance: '', typePiece: "Carte d'Identité", numeroPiece: '', dateDelivrance: '', autoriteDelivrance: '',
-        pointRemise: '', complementAdresse: '', adresseVoie: '', lieuDit: '', codePostalVille: '', siret: '', siren: ''
-    });
+    const [procurationFormData, setProcurationFormData] = useState(() => defaultProcurationForm({}, {}));
+    const [procErrors, setProcErrors] = useState({});
+    // Dépôt à La Poste : undefined = valeur de la fiche, null = annulé par le client, chaîne ISO = déposée
+    const [localDeposited, setLocalDeposited] = useState(undefined);
+    const [depositStatus, setDepositStatus] = useState('idle');
     const [showLegalModal, setShowLegalModal] = useState(false);
     const [legalSaving, setLegalSaving] = useState(false);
     const [legalError, setLegalError] = useState('');
@@ -271,6 +274,32 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
     // Prioritize local generation over Cloudinary URL to avoid 401 HTTP issues
     const procUrl = (localProcSignatureUrl || procInfo?.procurationSignatureUrl) ? '#local-procuration' : procInfo?.procurationSignedUrl;
     const procSignedAt = procInfo?.procurationSignedAt;
+    const procDepositedAt = localDeposited !== undefined ? localDeposited : (procInfo?.procurationDepositedAt || null);
+    const isProcDeposited = isProcSigned && Boolean(procDepositedAt);
+
+    /** Le client déclare avoir remis (ou pas encore) le formulaire au guichet : la date est posée par le serveur. */
+    const handleMarkDeposited = async (deposited) => {
+        if (!checkApproval()) return;
+        setDepositStatus('saving');
+        try {
+            const response = await fetchWithRetry('/api/update-client-extra', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ clientId: clientData.id, extraInfo: { procurationDepositedAt: deposited } })
+            });
+            if (!response.ok) throw new Error(`API error: ${response.status}`);
+            const updated = await response.json();
+            const merged = updated?.merged || updated || {};
+            setLocalDeposited(deposited ? (merged.procurationDepositedAt || new Date().toISOString()) : null);
+            if (setClientData && updated?.merged) {
+                setClientData(prev => ({ ...prev, extra_info: JSON.stringify(updated.merged) }));
+            }
+            setDepositStatus('idle');
+        } catch (err) {
+            console.error('Erreur dépôt procuration:', err);
+            setDepositStatus('error');
+        }
+    };
 
     // Lire le statut de signature depuis extra_info
     const signatureInfo = useMemo(() => {
@@ -467,6 +496,18 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
         }
     };
 
+    /* Formulaire de procuration : styles, saisie (efface l'erreur du champ) et affichage des erreurs */
+    const procLabel = { display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: '#475569' };
+    const procInput = (field) => ({ width: '100%', padding: '12px', borderRadius: '10px', border: `1px solid ${procErrors[field] ? '#ef4444' : '#cbd5e1'}`, outline: 'none', boxSizing: 'border-box' });
+    const setProcField = (field, value) => {
+        setProcurationFormData(prev => ({ ...prev, [field]: value }));
+        if (procErrors[field]) setProcErrors(prev => { const next = { ...prev }; delete next[field]; return next; });
+    };
+    const PROC_ERROR_KEYS = { required: 'errRequired', future: 'errFutureDate', siret: 'errSiret' };
+    const procFieldError = (field) => (procErrors[field]
+        ? <div className="field-error" style={{ color: '#dc2626', fontSize: '12px', marginTop: '4px' }}>{t(`espaceClient.docs.${PROC_ERROR_KEYS[procErrors[field]] || 'errRequired'}`)}</div>
+        : null);
+
     const handleSignProcuration = async (signatureDataUrl) => {
         setProcSignStatus('loading');
         setShowProcurationSignModal(false);
@@ -491,7 +532,8 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
 
             step = 'Génération et Upload de la Procuration';
             console.log("Génération de la procuration...");
-            const pdfBlob = await generateSignedProcurationBlob(clientData, signatureDataUrl, procurationFormData, signProof);
+            const procurationData = normalizeProcurationData(procurationFormData);
+            const pdfBlob = await generateSignedProcurationBlob(clientData, signatureDataUrl, procurationData, signProof);
             const pdfFile = new File([pdfBlob], `Procuration_${clientData.id}.pdf`, { type: 'application/pdf' });
 
             let finalUrl = '#local-procuration';
@@ -511,7 +553,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                 procurationSigned: true,
                 procurationSignedAt: new Date().toISOString(),
                 procurationSignatureUrl: signatureDataUrl,
-                procurationData: procurationFormData,
+                procurationData,
                 procurationSignedUrl: finalUrl
             };
 
@@ -748,18 +790,18 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                 boxShadow: '0 4px 24px rgba(0,0,0,0.06)'
             }}>
                 <div style={{
-                    background: isProcSigned
+                    background: isProcDeposited
                         ? 'linear-gradient(135deg, #064e3b 0%, #065f46 100%)'
-                        : '#f8fafc',
+                        : isProcSigned ? 'linear-gradient(135deg, #1e3a8a 0%, #1d4ed8 100%)' : '#f8fafc',
                     padding: '20px 24px', color: isProcSigned ? 'white' : '#0f172a',
                     display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                     borderBottom: isProcSigned ? 'none' : '1px solid #e2e8f0'
                 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                        <span style={{ fontSize: '28px' }}>{isProcSigned ? '✅' : '2️⃣'}</span>
+                        <span style={{ fontSize: '28px' }}>{isProcDeposited ? '✅' : isProcSigned ? '📮' : '2️⃣'}</span>
                         <div>
                             <div style={{ fontWeight: 800, fontSize: '16px' }}>
-                                {isProcSigned ? t('espaceClient.docs.step2Signed') : t('espaceClient.docs.step2Unsigned')}
+                                {isProcDeposited ? t('espaceClient.docs.step2Deposited') : isProcSigned ? t('espaceClient.docs.step2Signed') : t('espaceClient.docs.step2Unsigned')}
                             </div>
                             <div style={{ fontSize: '12px', color: isProcSigned ? 'rgba(255,255,255,0.7)' : '#64748b', marginTop: '2px' }}>
                                 {isProcSigned
@@ -768,7 +810,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                             </div>
                         </div>
                     </div>
-                    {isProcSigned && (
+                    {isProcDeposited && (
                         <span style={{
                             background: '#dcfce7', color: '#15803d', fontSize: '11px',
                             fontWeight: 700, padding: '4px 12px', borderRadius: '99px'
@@ -825,6 +867,8 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                         <button
                                             onClick={() => {
                                                 if (!checkApproval()) return;
+                                                setProcurationFormData(defaultProcurationForm(parsedExtraInfo, clientData));
+                                                setProcErrors({});
                                                 setShowProcurationForm(true);
                                             }}
                                             style={{
@@ -842,10 +886,26 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                         </>
                     ) : (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#15803d', fontSize: '13px', fontWeight: 600 }}>
-                                <span style={{ fontSize: '18px' }}>🎉</span>
-                                {t('espaceClient.docs.procSignedOk')}
-                            </div>
+                            {isProcDeposited ? (
+                                <div data-testid="proc-deposited" style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '12px', padding: '14px 16px' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#15803d', fontSize: '14px', fontWeight: 700 }}>
+                                        <span style={{ fontSize: '18px' }}>🎉</span>
+                                        {t('espaceClient.docs.procDeposited').replace('{date}', new Date(procDepositedAt).toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' }))}
+                                    </div>
+                                    <p style={{ margin: '8px 0 0', color: '#166534', fontSize: '13px', lineHeight: 1.5 }}>{t('espaceClient.docs.procDepositedBody')}</p>
+                                    <button type="button" onClick={() => handleMarkDeposited(false)} disabled={depositStatus === 'saving'} style={{ marginTop: '8px', background: 'transparent', border: 'none', padding: 0, color: '#64748b', fontSize: '12px', textDecoration: 'underline', cursor: 'pointer' }}>
+                                        {t('espaceClient.docs.procDepositUndo')}
+                                    </button>
+                                </div>
+                            ) : (
+                                <div data-testid="proc-last-step" style={{ background: '#eff6ff', border: '1.5px solid #bfdbfe', borderRadius: '12px', padding: '16px' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#1e40af', fontSize: '14px', fontWeight: 800 }}>
+                                        <span style={{ fontSize: '20px' }}>🏤</span>
+                                        {t('espaceClient.docs.procLastStepTitle')}
+                                    </div>
+                                    <p style={{ margin: '8px 0 0', color: '#1e3a8a', fontSize: '13px', lineHeight: 1.6 }}>{t('espaceClient.docs.procLastStepBody')}</p>
+                                </div>
+                            )}
 
                             {/* Bouton téléchargement */}
                             {procUrl && (
@@ -904,6 +964,27 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                         <>{t('espaceClient.docs.downloadProc')}</>
                                     )}
                                 </a>
+                            )}
+
+                            {!isProcDeposited && (
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleMarkDeposited(true)}
+                                        disabled={depositStatus === 'saving'}
+                                        style={{
+                                            width: '100%', padding: '13px', borderRadius: '10px', border: 'none',
+                                            background: '#1d4ed8', color: 'white', fontWeight: 700, fontSize: '14px',
+                                            cursor: depositStatus === 'saving' ? 'wait' : 'pointer', opacity: depositStatus === 'saving' ? 0.7 : 1
+                                        }}
+                                    >
+                                        {depositStatus === 'saving' ? t('espaceClient.docs.procMarkingDeposited') : t('espaceClient.docs.procMarkDeposited')}
+                                    </button>
+                                    {depositStatus === 'error' && (
+                                        <div style={{ color: '#dc2626', fontSize: '12px' }}>{t('espaceClient.docs.procDepositError')}</div>
+                                    )}
+                                    <div style={{ fontSize: '12px', color: '#64748b', textAlign: 'center' }}>{t('espaceClient.docs.procReminderNote')}</div>
+                                </>
                             )}
                         </div>
                     )}
@@ -1398,87 +1479,63 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                             <div style={{ display: 'flex', gap: '16px' }}>
                                 <div style={{ flex: 1 }}>
-                                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: '#475569' }}>{t('espaceClient.docs.birthDate')}</label>
-                                    <input type="date" style={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', outline: 'none' }} value={procurationFormData.dateNaissance} onChange={e => setProcurationFormData({ ...procurationFormData, dateNaissance: e.target.value })} />
+                                    <label style={procLabel}>{t('espaceClient.docs.birthDate')} *</label>
+                                    <input type="date" max={todayIso()} style={procInput('dateNaissance')} value={procurationFormData.dateNaissance} onChange={e => setProcField('dateNaissance', e.target.value)} />
+                                    {procFieldError('dateNaissance')}
                                 </div>
                                 <div style={{ flex: 1 }}>
-                                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: '#475569' }}>{t('espaceClient.docs.birthPlace')}</label>
-                                    <input type="text" placeholder={t('espaceClient.docs.birthPlacePh')} style={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', outline: 'none' }} value={procurationFormData.lieuNaissance} onChange={e => setProcurationFormData({ ...procurationFormData, lieuNaissance: e.target.value })} />
+                                    <label style={procLabel}>{t('espaceClient.docs.birthPlace')} *</label>
+                                    <input type="text" placeholder={t('espaceClient.docs.birthPlacePh')} style={procInput('lieuNaissance')} value={procurationFormData.lieuNaissance} onChange={e => setProcField('lieuNaissance', e.target.value)} />
+                                    {procFieldError('lieuNaissance')}
                                 </div>
                             </div>
                             <div>
-                                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: '#475569' }}>{t('espaceClient.docs.idType')}</label>
-                                <select style={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', outline: 'none', background: 'white' }} value={procurationFormData.typePiece} onChange={e => setProcurationFormData({ ...procurationFormData, typePiece: e.target.value })}>
+                                <label style={procLabel}>{t('espaceClient.docs.idType')}</label>
+                                <select style={{ ...procInput('typePiece'), background: 'white' }} value={procurationFormData.typePiece} onChange={e => setProcField('typePiece', e.target.value)}>
                                     <option value="Carte d'Identité">{t('espaceClient.docs.idTypeId')}</option>
                                     <option value="Passeport">{t('espaceClient.docs.idTypePassport')}</option>
                                     <option value="Titre de Séjour">{t('espaceClient.docs.idTypeResidence')}</option>
                                 </select>
                             </div>
                             <div>
-                                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: '#475569' }}>{t('espaceClient.docs.idNumber')}</label>
-                                <input type="text" style={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', outline: 'none' }} value={procurationFormData.numeroPiece} onChange={e => setProcurationFormData({ ...procurationFormData, numeroPiece: e.target.value })} />
+                                <label style={procLabel}>{t('espaceClient.docs.idNumber')} *</label>
+                                <input type="text" style={procInput('numeroPiece')} value={procurationFormData.numeroPiece} onChange={e => setProcField('numeroPiece', e.target.value)} />
+                                {procFieldError('numeroPiece')}
                             </div>
                             <div style={{ display: 'flex', gap: '16px' }}>
                                 <div style={{ flex: 1 }}>
-                                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: '#475569' }}>{t('espaceClient.docs.issuedOn')}</label>
-                                    <input type="date" style={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', outline: 'none' }} value={procurationFormData.dateDelivrance} onChange={e => setProcurationFormData({ ...procurationFormData, dateDelivrance: e.target.value })} />
+                                    <label style={procLabel}>{t('espaceClient.docs.issuedOn')} *</label>
+                                    <input type="date" max={todayIso()} style={procInput('dateDelivrance')} value={procurationFormData.dateDelivrance} onChange={e => setProcField('dateDelivrance', e.target.value)} />
+                                    {procFieldError('dateDelivrance')}
                                 </div>
                                 <div style={{ flex: 1 }}>
-                                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: '#475569' }}>{t('espaceClient.docs.issuedBy')}</label>
-                                    <input type="text" placeholder={t('espaceClient.docs.issuedByPh')} style={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', outline: 'none' }} value={procurationFormData.autoriteDelivrance} onChange={e => setProcurationFormData({ ...procurationFormData, autoriteDelivrance: e.target.value })} />
+                                    <label style={procLabel}>{t('espaceClient.docs.issuedBy')} *</label>
+                                    <input type="text" placeholder={t('espaceClient.docs.issuedByPh')} style={procInput('autoriteDelivrance')} value={procurationFormData.autoriteDelivrance} onChange={e => setProcField('autoriteDelivrance', e.target.value)} />
+                                    {procFieldError('autoriteDelivrance')}
                                 </div>
                             </div>
                             <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed #cbd5e1' }}>
-                                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: '#475569' }}>{t('espaceClient.docs.siret')}</label>
-                                <input type="text" placeholder="Ex: 12345678900012" style={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', outline: 'none' }} value={procurationFormData.siret || ''} onChange={e => setProcurationFormData({ ...procurationFormData, siret: e.target.value })} />
-                            </div>
-                            <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed #cbd5e1' }}>
-                                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: '#475569' }}>{t('espaceClient.docs.siren')}</label>
-                                <input type="text" placeholder="Ex: 123456789" style={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', outline: 'none' }} value={procurationFormData.siren || ''} onChange={e => setProcurationFormData({ ...procurationFormData, siren: e.target.value })} />
+                                <label style={procLabel}>{t('espaceClient.docs.siret')} *</label>
+                                <input type="text" inputMode="numeric" placeholder="Ex: 12345678900012" style={procInput('siret')} value={procurationFormData.siret || ''} onChange={e => setProcField('siret', e.target.value)} />
+                                {procFieldError('siret')}
                             </div>
 
-                            {/* Nouveaux champs pour l'adresse d'expédition (optionnels) */}
+                            {/* Adresse de distribution = adresse de domiciliation : reprise telle quelle sur le formulaire officiel */}
                             <div style={{ marginTop: '15px', paddingTop: '15px', borderTop: '1px dashed #cbd5e1' }}>
-                                <h3 style={{ fontSize: '14px', margin: '0 0 10px 0', color: '#0f172a' }}>{t('espaceClient.docs.recipientAddress')}</h3>
-
-                                <div>
-                                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: '#475569' }}>{t('espaceClient.docs.street')}</label>
-                                    <input type="text" placeholder={t('espaceClient.docs.streetPh')} style={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', outline: 'none', marginBottom: '10px' }} value={procurationFormData.adresseVoie} onChange={e => setProcurationFormData({ ...procurationFormData, adresseVoie: e.target.value })} />
+                                <h3 style={{ fontSize: '14px', margin: '0 0 6px 0', color: '#0f172a' }}>{t('espaceClient.docs.recipientAddress')}</h3>
+                                <div data-testid="proc-distribution-address" style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '12px 14px', fontSize: '13px', color: '#0f172a', fontWeight: 600 }}>
+                                    {clientData?.company ? <div style={{ marginBottom: '2px' }}>{clientData.company}</div> : null}
+                                    {DOMICILIATION_ADDRESS_ONE_LINE}
                                 </div>
-
-                                <div style={{ display: 'flex', gap: '16px', marginBottom: '10px' }}>
-                                    <div style={{ flex: 1 }}>
-                                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: '#475569' }}>{t('espaceClient.docs.deliveryPoint')}</label>
-                                        <input type="text" style={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', outline: 'none' }} value={procurationFormData.pointRemise} onChange={e => setProcurationFormData({ ...procurationFormData, pointRemise: e.target.value })} />
-                                    </div>
-                                    <div style={{ flex: 1 }}>
-                                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: '#475569' }}>{t('espaceClient.docs.complement')}</label>
-                                        <input type="text" style={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', outline: 'none' }} value={procurationFormData.complementAdresse} onChange={e => setProcurationFormData({ ...procurationFormData, complementAdresse: e.target.value })} />
-                                    </div>
-                                </div>
-
-                                <div style={{ display: 'flex', gap: '16px' }}>
-                                    <div style={{ flex: 1 }}>
-                                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: '#475569' }}>{t('espaceClient.docs.postcodeCity')}</label>
-                                        <AddressAutocomplete
-                                            value={procurationFormData.codePostalVille}
-                                            onChange={(codePostalVille) => setProcurationFormData({ ...procurationFormData, codePostalVille })}
-                                            searchType="municipality"
-                                            placeholder={t('espaceClient.docs.postcodeCityPh')}
-                                            noResultsLabel={t('espaceClient.docs.cityNoResults')}
-                                            inputStyle={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', outline: 'none', boxSizing: 'border-box' }}
-                                        />
-                                    </div>
-                                    <div style={{ flex: 1 }}>
-                                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: '#475569' }}>{t('espaceClient.docs.locality')}</label>
-                                        <input type="text" style={{ width: '100%', padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', outline: 'none' }} value={procurationFormData.lieuDit} onChange={e => setProcurationFormData({ ...procurationFormData, lieuDit: e.target.value })} />
-                                    </div>
-                                </div>
+                                <p style={{ margin: '6px 0 0', fontSize: '12px', color: '#64748b', lineHeight: 1.5 }}>{t('espaceClient.docs.recipientAddressHint')}</p>
                             </div>
                         </div>
                         <div style={{ display: 'flex', gap: '12px', marginTop: '30px' }}>
                             <button onClick={() => setShowProcurationForm(false)} style={{ padding: '12px 20px', borderRadius: '10px', border: '1px solid #E2E8F0', background: 'white', cursor: 'pointer', fontWeight: 600, color: '#64748B', transition: 'background 0.2s' }}>{t('espaceClient.docs.cancel')}</button>
                             <button onClick={() => {
+                                const errors = validateProcurationForm(procurationFormData);
+                                setProcErrors(errors);
+                                if (Object.keys(errors).length > 0) return;
                                 setShowProcurationForm(false);
                                 setShowProcurationSignModal(true);
                             }} style={{ flex: 1, padding: '12px 24px', borderRadius: '10px', border: 'none', background: '#3B82F6', color: 'white', cursor: 'pointer', fontWeight: 600, transition: 'background 0.2s', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>{t('espaceClient.docs.nextSign')}</button>

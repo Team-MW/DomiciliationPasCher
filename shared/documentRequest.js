@@ -1,6 +1,8 @@
 import { parisDaysBetween } from './parisDate.js';
 /** Pièces que le domiciliataire peut réclamer après validation du dossier. */
 export const DOC_LABELS = {
+    identite: 'Pièce d’identité (recto et verso)',
+    justificatif: 'Justificatif de domicile de moins de 3 mois',
     statuts: 'Statuts',
     kbis: 'Extrait Kbis',
 };
@@ -21,6 +23,9 @@ export function computeMissingDocuments(requested, { extra = {}, documents = [] 
         if (doc === 'kbis') return !hasKbis;
         // La carte « Projet Statut » de l'espace client accepte « Statuts ou extrait KBIS » : un Kbis vaut statuts.
         if (doc === 'statuts') return !(Boolean(extra.statutsUrl) || hasDoc(documents, /statut/i) || hasKbis);
+        // Pièces demandées AVANT la validation depuis le 14/12/2026 (plus de dépôt dans le tunnel).
+        if (doc === 'identite') return !(Boolean(extra.pieceIdentiteUrl) || hasDoc(documents, /identit|cni|passeport|s[ée]jour/i));
+        if (doc === 'justificatif') return !(Boolean(extra.justificatifDomicileUrl) || hasDoc(documents, /justificatif|domicile/i));
         return false;
     });
 }

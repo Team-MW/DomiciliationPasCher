@@ -1,8 +1,8 @@
 {
   "approved": {
     "src/utils/pdfGenerator.js": {
-      "sha256": "a236cd2f441ce3b916c3cc7e8dbf36a1efef933097dd750881d18d1417ad0ece",
-      "approvedOn": "2026-11-06"
+      "sha256": "4527bb76ec3bcd77a25ddd7b99cd929dc319e5ebfa9ba1934b219db2b0b8a1ac",
+      "approvedOn": "2026-12-14"
     }
   }
 }

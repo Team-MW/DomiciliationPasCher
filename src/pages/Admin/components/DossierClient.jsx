@@ -785,6 +785,17 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
         }
     };
 
+    /** Dépôt de la procuration au guichet de La Poste, saisi par l'admin (le client peut aussi le cocher lui-même). */
+    const handleProcurationDeposit = async (deposited) => {
+        try {
+            await adminDataService.updateClientExtraInfo(client.id, { procurationDepositedAt: deposited ? new Date().toISOString() : null });
+            onUpdate();
+        } catch (e) {
+            console.error(e);
+            showAlert(`Impossible d'enregistrer : ${e.message || e}`);
+        }
+    };
+
     const handleSaveDetails = async () => {
         setIsSavingDetails(true);
         try {
@@ -1286,21 +1297,37 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                                 <span style={{ fontSize: '24px' }}>{extra?.procurationSigned ? <><Icons.Check style={{ width: '24px', height: '24px', color: '#10B981' }} /></> : <><Icons.Hourglass style={{ width: '24px', height: '24px', color: '#D97706' }} /></>}</span>
                                                 <div>
                                                     <div style={{ fontWeight: 800, fontSize: '15px' }}>
-                                                        {extra?.procurationSigned ? 'Procuration Postale signée' : 'En attente de signature de la procuration'}
+                                                        {!extra?.procurationSigned
+                                                            ? 'En attente de signature de la procuration'
+                                                            : extra?.procurationDepositedAt ? 'Procuration signée et déposée à La Poste' : 'Procuration signée · dépôt à La Poste en attente'}
                                                     </div>
                                                     <div style={{ fontSize: '12px', color: extra?.procurationSigned ? 'rgba(255,255,255,0.7)' : '#64748b', marginTop: '2px' }}>
                                                         {extra?.procurationSigned && extra?.procurationSignedAt
                                                             ? `Signée le ${new Date(extra.procurationSignedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })} à ${new Date(extra.procurationSignedAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
                                                             : 'Le client n\'a pas encore signé sa procuration postale'}
+                                                        {extra?.procurationSigned && (extra?.procurationDepositedAt
+                                                            ? ` · déposée à La Poste le ${new Date(extra.procurationDepositedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}`
+                                                            : ` · pas encore déposée à La Poste (${(extra?.dpc_procuration_reminders || []).length} relance(s) envoyée(s))`)}
                                                     </div>
                                                 </div>
                                             </div>
                                             {extra?.procurationSigned && (
-                                                <span style={{ background: '#dcfce7', color: '#15803d', fontSize: '11px', fontWeight: 700, padding: '4px 12px', borderRadius: '99px' }}>
-                                                    Validé ✔
+                                                <span style={{ background: extra?.procurationDepositedAt ? '#dcfce7' : '#fef3c7', color: extra?.procurationDepositedAt ? '#15803d' : '#b45309', fontSize: '11px', fontWeight: 700, padding: '4px 12px', borderRadius: '99px' }}>
+                                                    {extra?.procurationDepositedAt ? 'Validé ✔' : 'À déposer'}
                                                 </span>
                                             )}
                                         </div>
+                                        {extra?.procurationSigned && (
+                                            <div style={{ background: 'white', padding: '12px 20px 0' }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleProcurationDeposit(!extra?.procurationDepositedAt)}
+                                                    style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#f8fafc', color: '#0f172a', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+                                                >
+                                                    {extra?.procurationDepositedAt ? 'Annuler le dépôt à La Poste' : 'Marquer comme déposée à La Poste'}
+                                                </button>
+                                            </div>
+                                        )}
                                         {extra?.procurationSigned && procUrl && (
                                             <div style={{ background: 'white', padding: '12px 20px' }}>
                                                 <a

@@ -336,8 +336,8 @@ describe('Fonctions utilitaires du générateur PDF', () => {
                 call[0].includes('Signé électroniquement par Bob Martin') && call[0].includes('depuis l\'IP 192.168.1.1')
             );
             expect(signProofCall).toBeDefined();
-            expect(signProofCall[1].x).toBe(430);
-            expect(signProofCall[1].y).toBe(80);
+            expect(signProofCall[1].x).toBe(230);
+            expect(signProofCall[1].y).toBe(88);
         });
     });
 });

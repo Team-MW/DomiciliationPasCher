@@ -9,6 +9,7 @@ import { sendBrandedMail, logEmail, htmlToText, isSingleEmail, escapeHtml, escap
 import {
     buildDocumentRequestEmail, buildAccountCreatedEmail, buildMailDigestEmail, buildWelcomeEmail, buildApprovalEmail,
     buildPostSignatureEmail, buildNewMessageEmail, buildProcurationEmail, buildConsultationEmail,
+    buildDemandeRefusedEmail, buildCardDeclinedEmail,
     buildReexpeditionSentEmail, buildReexpeditionRefusedEmail, buildPaymentFailedEmail, buildPaymentReminderEmail, buildEmailVerificationEmail,
 } from './_email-templates.js';
 
@@ -33,6 +34,7 @@ export const EMAIL_TYPES = Object.freeze([
     'reexpedition_sent', 'reexpedition_refused', 'souscription_lead', 'contact_advisor',
     'request_documents', 'account_created', 'admin_document_uploaded',
     'admin_payment_received', 'admin_payment_problem', 'email_verification', 'booking_decision',
+    'demande_refusee', 'card_declined',
 ]);
 
 export function isKnownEmailType(type) {
@@ -59,7 +61,7 @@ export function buildTransactionalEmail(body = {}, { baseUrl = SITE_URL } = {}) 
         err.statusCode = 400;
         throw err;
     }
-    const { code: verificationCode, email, type: rawType, amount, paymentLink: rawPaymentLink, content: msgContent, telephone, projetType, dateDispo, message: customMsg, address, notes, company, plan, documents, isCreation, contractSignedAt, paymentToken, frequence, documentName, mailType, mailFrom, mailDate, bookingType, bookingDate, bookingDuration, bookingStatus } = body;
+    const { code: verificationCode, email, type: rawType, amount, paymentLink: rawPaymentLink, content: msgContent, telephone, projetType, dateDispo, message: customMsg, address, notes, company, plan, documents, isCreation, contractSignedAt, paymentToken, frequence, documentName, mailType, mailFrom, mailDate, bookingType, bookingDate, bookingDuration, bookingStatus, cardSaved, amountCharged, paymentActionUrl } = body;
     const type = rawType === 'welcome' ? undefined : rawType;
     // « Client » (valeur de repli des appelants) n'est pas un nom : « Bonjour, » plutôt que « Bonjour Client, ».
     const nom = displayName(body.nom) || undefined;
@@ -119,7 +121,7 @@ export function buildTransactionalEmail(body = {}, { baseUrl = SITE_URL } = {}) 
                 <p style="font-size:13px;color:#64748b;">Merci de recontacter ce prospect sous 24 h ouvrées (délai annoncé dans son email de confirmation).</p>`,
         };
     } else if (type === 'procuration_postale') {
-        built = buildProcurationEmail({ nom });
+        built = buildProcurationEmail({ nom, baseUrl });
     } else if (type === 'admin_reexpedition') {
         built = {
             subject: `Réexpédition demandée — ${company || who}`,
@@ -217,18 +219,26 @@ export function buildTransactionalEmail(body = {}, { baseUrl = SITE_URL } = {}) 
                 ${emailButton(adminUrl, 'Ouvrir l’administration', '#0f172a')}`,
         };
     } else if (type === 'approval') {
-        built = buildApprovalEmail({ nom, baseUrl, email });
+        built = buildApprovalEmail({ nom, baseUrl, email, amountCharged, frequence, paymentActionUrl: safeHttpUrl(paymentActionUrl) });
+    } else if (type === 'demande_refusee') {
+        built = buildDemandeRefusedEmail({ nom, reason: notes });
+    } else if (type === 'card_declined') {
+        built = buildCardDeclinedEmail({ nom, baseUrl, reason: notes });
     } else {
-        // Bienvenue (type absent) : paiement de la souscription confirmé.
-        built = buildWelcomeEmail({ nom, baseUrl, email });
+        // Bienvenue (type absent) : inscription terminée (carte enregistrée, ou paiement confirmé pour les anciennes sessions).
+        built = buildWelcomeEmail({ nom, baseUrl, email, cardSaved: Boolean(cardSaved) });
         adminCopy = {
             type: 'admin_new_client',
             subject: `Nouveau client inscrit : ${who}`,
             html: `
                 <h2 style="margin-top:0;color:#0f172a;">Nouveau client inscrit</h2>
-                <p>Un nouveau client vient de finaliser son paiement et son inscription.</p>
+                <p>${cardSaved
+                    ? 'Un nouveau client vient de terminer son inscription : sa <strong>carte est enregistrée, rien n’est prélevé</strong> avant la validation du dossier.'
+                    : 'Un nouveau client vient de finaliser son paiement et son inscription.'}</p>
                 ${box([field('Nom / Prénom', nom, 'Non renseigné'), field('Email', email)].join(''))}
-                <p>Ce client est en attente de validation et du dépôt de ses pièces justificatives.</p>
+                <p>${cardSaved
+                    ? 'Il doit maintenant déposer ses justificatifs depuis son espace client. À la validation, le 1er paiement sera prélevé automatiquement ; en cas de refus, rien n’est débité.'
+                    : 'Ce client est en attente de validation et du dépôt de ses pièces justificatives.'}</p>
                 ${emailButton(adminUrl, 'Ouvrir l’administration', '#0f172a')}`,
         };
     }

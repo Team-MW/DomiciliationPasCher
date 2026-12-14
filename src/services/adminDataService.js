@@ -43,7 +43,7 @@ const REMOTE_METHODS = [
     'getDemandes', 'getInscriptionsNonFinalisees', 'addDemande', 'getDemandeBySessionId', 'getStatsDashboard',
     'hasPendingDemandeForSession', 'checkPaymentStatus', 'traiterDemande', 'startDocumentRequest',
     'stopDocumentRequest', 'getEmailLogs', 'saveSouscriptionLead', 'getSouscriptionLeadByToken',
-    'completeSouscriptionLead', 'deleteDemande',
+    'completeSouscriptionLead', 'deleteDemande', 'refuserDemande',
     // courrier
     'getMail', 'markMailAsRead', 'addClientMail', 'deleteMail', 'getClientMail',
     // documents

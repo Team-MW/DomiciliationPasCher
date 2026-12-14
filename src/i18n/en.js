@@ -347,14 +347,14 @@ export default {
     },
 
     successModal: {
-      title: 'Payment successful!',
-      subtitle: 'Your address is reserved',
+      title: 'Sign-up recorded!',
+      subtitle: 'Card saved, nothing is charged until your file is approved',
       warningTitle: '⚠️ Required step',
       warningText:
         'To obtain your domiciliation certificate (required to register your company with the registry) and follow your mail, create your client area now.',
-      info: 'This takes less than a minute: it links your payment to your client account.',
+      info: 'This takes less than a minute: it links your sign-up to your client account, where you will upload your documents.',
       cta: 'Create my client area',
-      pendingSubtitle: "Payment received, your file is being recorded",
+      pendingSubtitle: "Card saved, your file is being recorded",
       checkingTitle: "Checking your payment…",
       checkingText: "A few seconds, please keep this page open.",
       unknownTitle: "We could not verify your payment",

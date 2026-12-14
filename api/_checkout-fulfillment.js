@@ -3,6 +3,7 @@ import { deliverEmail } from './_email-core.js';
 import { meetingPriceHt } from '../src/utils/meetingPrices.js';
 import { resolvePlanId } from '../shared/plans.js';
 import { parseExtraInfo } from '../src/utils/contractLegalFields.js';
+import { isSetupSession } from '../shared/signupPayment.js';
 
 /**
  * Traitement serveur d'une session Stripe Checkout terminée.
@@ -12,7 +13,10 @@ import { parseExtraInfo } from '../src/utils/contractLegalFields.js';
  * ne confirme pas deux fois, n'envoie pas deux emails et ne crée pas deux réservations.
  */
 
-/** Payée, ou gratuite grâce à un code promo à 100 % (`no_payment_required`). */
+/**
+ * Session terminée : payée, gratuite grâce à un code promo à 100 %, ou carte enregistrée sans débit
+ * (inscription en mode `setup` : `no_payment_required`, le prélèvement a lieu à la validation du dossier).
+ */
 export function isCheckoutSessionPaid(session) {
     if (!session) return false;
     if (session.status && session.status !== 'complete') return false;
@@ -71,7 +75,13 @@ export async function fulfillCheckoutSession(session, { conn, baseUrl, sendEmail
             return { kind: 'demande', ok: false, reason: 'plan_mismatch' };
         }
         const customerId = typeof session.customer === 'string' ? session.customer : session.customer?.id || null;
-        const firstTime = await service.confirmDemandePayment(meta.demande_id, session.id, customerId);
+        // Carte refusée à la validation puis remplacée par le client : nouvelle session `setup` sur une demande déjà
+        // en attente → on met à jour la carte, sans 2e email de bienvenue.
+        if (isSetupSession(session) && demande.status === 'en_attente') {
+            const changed = await service.updateDemandeCard(meta.demande_id, session);
+            return { kind: 'demande', ok: true, firstTime: false, cardUpdated: changed, demandeId: meta.demande_id };
+        }
+        const firstTime = await service.confirmDemandePayment(meta.demande_id, session.id, customerId, { session });
         // Code promo utilisé (tunnel ou page Stripe) : repris dans l'Annexe 1 du contrat.
         const discounted = Number(session.total_details?.amount_discount) > 0;
         if (firstTime && (meta.promo_code || discounted) && !extra.code_promo) {
@@ -85,7 +95,8 @@ export async function fulfillCheckoutSession(session, { conn, baseUrl, sendEmail
             let welcomeSent = false;
             try {
                 // Email de bienvenue (type absent) + notification « nouveau client » à l'admin.
-                await send({ email, nom });
+                // Carte enregistrée sans débit : le texte annonce le prélèvement à la validation et les pièces à déposer.
+                await send({ email, nom, cardSaved: isSetupSession(session) });
                 welcomeSent = true;
             } catch (err) {
                 console.error('[fulfillment] email de bienvenue non envoyé (sera retenté):', err);

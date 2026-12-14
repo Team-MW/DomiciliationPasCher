@@ -3,6 +3,7 @@ import { adminDataService } from '../../../services/adminDataService';
 import { appAlert } from '../../../components/AppDialog/dialogApi';
 import { sendAdminMessageEmail } from '../../../utils/emailService';
 import { parseExtraInfo } from '../../../utils/contractLegalFields';
+import { REFUSE_CONFIRM_TEXT, approvalSummary, refusalSummary } from './demandeMessages';
 
 export default function DemandesTab({ demandes, onUpdate, onSelectDemande, showConfirm, showAlert }) {
     const [loadingId, setLoadingId] = useState(null);
@@ -22,10 +23,8 @@ export default function DemandesTab({ demandes, onUpdate, onSelectDemande, showC
             const created = await adminDataService.traiterDemande(demande.id);
             onUpdate();
             const emailFailed = created?.emailSent === false;
-            await showAlert(emailFailed
-                ? "Accès créé, mais l'email de validation n'a pas pu être envoyé. Vérifiez la configuration SMTP."
-                : "Accès créé avec succès ! L'email de validation a été envoyé.",
-                emailFailed ? { title: 'Email non envoyé', isWarning: true } : { title: 'Succès' });
+            await showAlert(`${approvalSummary(created)}${emailFailed ? "\n\nAttention : l'email de validation n'a pas pu être envoyé. Vérifiez la configuration SMTP." : "\n\nL'email de validation a été envoyé."}`,
+                emailFailed ? { title: 'Email non envoyé', isWarning: true } : { title: 'Dossier validé' });
         } catch (err) {
             console.error('Validation de la demande :', err);
             await showAlert(`La demande n’a pas pu être validée : ${err?.message || 'erreur inconnue'}. Vérifiez la liste des clients avant de réessayer (pour éviter un doublon).`, { title: 'Échec de la validation', isDanger: true });
@@ -35,15 +34,16 @@ export default function DemandesTab({ demandes, onUpdate, onSelectDemande, showC
     };
 
     const handleRefuser = async (id) => {
-        const confirmed = await showConfirm("Refuser et supprimer définitivement cette demande ?\n\nLe compte de connexion créé par le prospect sera aussi supprimé. Cette action est irréversible.", { isDanger: true, title: "Supprimer la demande", confirmText: "Supprimer" });
+        const confirmed = await showConfirm(REFUSE_CONFIRM_TEXT, { isDanger: true, title: 'Refuser le dossier', confirmText: 'Refuser le dossier' });
         if (confirmed) {
             setLoadingId(id);
             try {
-                await adminDataService.deleteDemande(id);
+                const report = await adminDataService.refuserDemande(id);
                 onUpdate();
+                await showAlert(refusalSummary(report), report?.alreadyCharged ? { title: 'Remboursement à faire', isWarning: true } : { title: 'Dossier refusé' });
             } catch (err) {
-                console.error('Suppression de la demande :', err);
-                await showAlert('La demande n’a pas pu être supprimée. Réessayez.', { isDanger: true });
+                console.error('Refus de la demande :', err);
+                await showAlert('La demande n’a pas pu être refusée. Réessayez.', { isDanger: true });
             } finally {
                 setLoadingId(null);
             }
@@ -84,7 +84,15 @@ export default function DemandesTab({ demandes, onUpdate, onSelectDemande, showC
                                         <span className="case-badge badge-success">En attente</span>
                                         {extra?.stripe_session_id && (
                                             <span className="case-badge" style={{ background: '#E0F2FE', color: '#0369A1', border: '1px solid #BAE6FD', fontSize: '10px' }}>
-                                                 💳 Paiement Validé Stripe
+                                                 {extra?.payment_status === 'card_saved' ? '💳 Carte enregistrée · prélèvement à la validation' : '💳 Paiement Validé Stripe'}
+                                            </span>
+                                        )}
+                                        {extra?.card_declined_at && (
+                                            <span className="case-badge" style={{ background: '#FEE2E2', color: '#B91C1C', border: '1px solid #FECACA', fontSize: '10px' }}>Carte refusée : attente d'une autre carte</span>
+                                        )}
+                                        {Array.isArray(d.missingDocuments) && extra?.payment_status === 'card_saved' && (
+                                            <span className="case-badge" style={d.missingDocuments.length ? { background: '#FEF3C7', color: '#92400E', border: '1px solid #FDE68A', fontSize: '10px' } : { background: '#DCFCE7', color: '#166534', border: '1px solid #BBF7D0', fontSize: '10px' }}>
+                                                {d.missingDocuments.length ? 'Justificatifs manquants' : 'Justificatifs déposés'}
                                             </span>
                                         )}
                                     </div>

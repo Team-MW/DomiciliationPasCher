@@ -130,11 +130,12 @@ describe('Onboarding Documents Upload Flow inside Souscription', () => {
         fireEvent.click(screen.getByText('Suivant'));
 
         // 8. Step 7: Recapitulatif & CGV
-        expect(screen.getByText('Vérifiez et payez')).toBeDefined();
+        expect(screen.getByText('Vérifiez et enregistrez votre carte')).toBeDefined();
+        expect(screen.getByTestId('no-charge-note').textContent).toMatch(/Aucun prélèvement aujourd’hui/);
 
         fireEvent.click(screen.getByRole('checkbox'));
 
-        const payBtn = screen.getByText(/Payer/);
+        const payBtn = screen.getByText(/Enregistrer ma carte · 0 € aujourd’hui/);
         await act(async () => {
             fireEvent.click(payBtn);
         });

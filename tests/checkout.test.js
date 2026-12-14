@@ -170,27 +170,24 @@ describe('Checkout API Handler (api/checkout.js)', () => {
             interval: 'month',
             email: 'test@example.com', // la valeur serveur l'emporte sur metadata.email
             clientName: 'Alice Test',
+            amount_ttc: '28.8', // 24 € HT × 1,2 = 28,80 € TTC : prix du catalogue, pas celui du navigateur (0,50 €)
         };
+        // Depuis le 14/12/2026 : la carte est ENREGISTRÉE (mode setup), rien n'est prélevé avant la validation du dossier.
         expect(stripeMocks.sessionsCreate).toHaveBeenCalledWith({
             payment_method_types: ['card'],
-            line_items: [{
-                price_data: {
-                    currency: 'eur',
-                    product_data: { name: 'Forfait Confort' },
-                    unit_amount: 2880, // 24 € HT × 1,2 = 28,80 € TTC
-                    recurring: { interval: 'month' }
-                },
-                quantity: 1,
-            }],
-            mode: 'subscription',
-            allow_promotion_codes: true, // codes promo acceptés sur toutes les formules (03/12/2026)
-            payment_method_collection: 'always',
+            mode: 'setup',
+            currency: 'eur',
             success_url: 'http://localhost/success?session_id={CHECKOUT_SESSION_ID}',
             cancel_url: 'http://localhost/cancel',
             customer: 'cus_existing123',
             metadata: expectedMetadata,
-            subscription_data: { metadata: expectedMetadata },
+            setup_intent_data: { metadata: expectedMetadata },
+            custom_text: { submit: { message: expect.stringContaining('28,80 € TTC (forfait Confort, par mois)') } },
         });
+        const opts = stripeMocks.sessionsCreate.mock.calls[0][0];
+        expect(opts.line_items).toBeUndefined(); // aucun montant dû aujourd'hui
+        expect(opts.custom_text.submit.message).toMatch(/Aucun prélèvement aujourd’hui/);
+        expect(opts.custom_text.submit.message).toMatch(/Dossier refusé : rien n’est débité/);
         expect(mockRes.status).toHaveBeenCalledWith(200);
         expect(mockRes.json).toHaveBeenCalledWith({ id: 'cs_test_session123', url: 'https://stripe.com/checkout/mock-url' });
     });
@@ -217,18 +214,11 @@ describe('Checkout API Handler (api/checkout.js)', () => {
         );
         expect(stripeMocks.sessionsCreate).toHaveBeenCalledWith(expect.objectContaining({
             customer: 'cus_new999',
-            mode: 'subscription',
-            allow_promotion_codes: true,
-            line_items: [{
-                price_data: {
-                    currency: 'eur',
-                    product_data: { name: 'Forfait Premium' },
-                    unit_amount: 43776, // 38 € × 12 mois − 20 % = 364,80 € HT × 1,2
-                    recurring: { interval: 'year' }
-                },
-                quantity: 1,
-            }]
+            mode: 'setup',
+            metadata: expect.objectContaining({ planId: 'physique', interval: 'year', amount_ttc: '437.76' }), // 38 € × 12 − 20 % = 364,80 € HT × 1,2
         }));
+        expect(stripeMocks.sessionsCreate.mock.calls[0][0].custom_text.submit.message).toContain('437,76 € TTC (forfait Premium, par an)');
+        expect(stripeMocks.sessionsCreate.mock.calls[0][0].line_items).toBeUndefined();
     });
 
     test('abonnement : refusé sans demande enregistrée, ou si elle est déjà payée', async () => {
@@ -383,23 +373,27 @@ describe('Codes promo (toutes les formules, mensuel et annuel)', () => {
         expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ valid: false, message: 'Ce code est réservé à une première souscription.' }));
     });
 
-    test('paiement Essentiel mensuel avec code : remise appliquée, carte toujours enregistrée, code noté', async () => {
+    test('inscription Essentiel mensuel avec code : code vérifié et conservé pour l’abonnement (créé à la validation), carte enregistrée', async () => {
         stripeMocks.promoList.mockResolvedValue({ data: [BIENVENUE] });
         const r = await call({ interval: 'month', promoCode: 'BIENVENUE', metadata: { demande_id: 'req_ess' } });
         expect(r.status).toHaveBeenCalledWith(200);
         const opts = stripeMocks.sessionsCreate.mock.calls[0][0];
-        expect(opts.discounts).toEqual([{ promotion_code: 'promo_1' }]);
-        // Stripe refuse discounts + allow_promotion_codes ensemble, MÊME à false (panne réelle du 04/12/2026) : absent.
+        expect(opts.mode).toBe('setup');
+        // Le mode setup n'accepte ni discounts ni allow_promotion_codes : la remise est appliquée à la création de l'abonnement.
+        expect('discounts' in opts).toBe(false);
         expect('allow_promotion_codes' in opts).toBe(false);
-        expect(opts.payment_method_collection).toBe('always');
         expect(opts.metadata.promo_code).toBe('BIENVENUE');
+        expect(opts.metadata.promo_code_id).toBe('promo_1');
+        expect(opts.setup_intent_data.metadata.promo_code_id).toBe('promo_1');
     });
 
-    test('paiement Essentiel mensuel sans code : champ code de Stripe disponible', async () => {
+    test('inscription Essentiel mensuel sans code : session d’enregistrement de carte, sans code', async () => {
         await call({ interval: 'month', metadata: { demande_id: 'req_ess' } });
         const opts = stripeMocks.sessionsCreate.mock.calls[0][0];
-        expect(opts.allow_promotion_codes).toBe(true);
+        expect(opts.mode).toBe('setup');
+        expect('allow_promotion_codes' in opts).toBe(false);
         expect(opts.discounts).toBeUndefined();
+        expect(opts.metadata.promo_code).toBeUndefined();
     });
 
     test('paiement Confort avec un code inexistant forcé par le navigateur : refusé, aucune session', async () => {
@@ -433,10 +427,10 @@ describe('Codes promo (toutes les formules, mensuel et annuel)', () => {
         expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ valid: true, label: '-20 % sur le 1er mois', percentOff: 20 }));
     });
 
-    test('paiement Confort avec un code valide : remise appliquée', async () => {
+    test('inscription Confort avec un code valide : code conservé pour l’abonnement', async () => {
         stripeMocks.promoList.mockResolvedValue({ data: [BIENVENUE] });
         const r = await call({ interval: 'month', promoCode: 'BIENVENUE', metadata: { demande_id: 'req_scan' } });
         expect(r.status).toHaveBeenCalledWith(200);
-        expect(stripeMocks.sessionsCreate.mock.calls[0][0].discounts).toEqual([{ promotion_code: 'promo_1' }]);
+        expect(stripeMocks.sessionsCreate.mock.calls[0][0].metadata.promo_code_id).toBe('promo_1');
     });
 });

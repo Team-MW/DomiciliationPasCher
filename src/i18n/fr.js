@@ -347,14 +347,14 @@ export default {
     },
 
     successModal: {
-      title: 'Paiement réussi !',
-      subtitle: 'Votre adresse est réservée',
+      title: 'Inscription enregistrée !',
+      subtitle: 'Carte enregistrée, aucun prélèvement avant la validation de votre dossier',
       warningTitle: '⚠️ Étape obligatoire',
       warningText:
         "Pour obtenir votre attestation de domiciliation (indispensable pour immatriculer votre entreprise au greffe) et suivre votre courrier, créez dès maintenant votre espace client.",
-      info: "Cette étape prend moins d'une minute : elle relie votre paiement à votre compte client.",
+      info: "Cette étape prend moins d'une minute : elle relie votre inscription à votre compte client, où vous déposerez vos justificatifs.",
       cta: 'Créer mon espace client',
-      pendingSubtitle: "Paiement reçu, dossier en cours d’enregistrement",
+      pendingSubtitle: "Carte enregistrée, dossier en cours d’enregistrement",
       checkingTitle: "Vérification de votre paiement…",
       checkingText: "Quelques secondes, ne fermez pas cette page.",
       unknownTitle: "Nous n’avons pas pu vérifier votre paiement",

@@ -6,6 +6,8 @@ import { ensureEmailLogTable } from './_email-kit.js';
 import { lightenExtraInfo, isTrustedDocumentUrl, dropPlaceholders } from './_client-extra.js';
 import { cancelStripeSubscriptionsFor } from './_stripe-billing.js';
 import { MANUAL_PAYMENT_METHODS } from '../shared/manualPayment.js';
+import { isCardSavedOnly, isSetupSession, cardSavedPatch, PRE_VALIDATION_DOCUMENTS } from '../shared/signupPayment.js';
+import { chargeSignupSubscription, releaseSavedCard, SignupPaymentDeclined } from './_signup-charge.js';
 
 /** Pièces déposées dans le formulaire d'inscription : clé de l'URL, clé du nom d'origine, libellé affiché dans « Mes documents ». */
 const SIGNUP_DOCUMENTS = [
@@ -331,7 +333,32 @@ export function createDataService({
         // --- DEMANDES ---
         async getDemandes() {
             const res = await conn.execute("SELECT * FROM demandes WHERE status = 'en_attente' ORDER BY date DESC");
-            return res.rows;
+            const rowsOut = res.rows || [];
+            // Justificatifs déposés depuis l'espace client (documents rattachés à l'identifiant de la demande) :
+            // l'admin voit d'un coup d'œil quels dossiers sont complets et prêts à valider.
+            const byDemande = new Map();
+            if (rowsOut.length > 0) {
+                try {
+                    const marks = rowsOut.map(() => '?').join(',');
+                    const docs = await conn.execute(`SELECT clientId, name FROM documents WHERE clientId IN (${marks})`, rowsOut.map((d) => d.id));
+                    for (const doc of docs.rows || []) {
+                        if (!byDemande.has(doc.clientId)) byDemande.set(doc.clientId, []);
+                        byDemande.get(doc.clientId).push(doc);
+                    }
+                } catch (err) {
+                    console.warn('Pièces des demandes illisibles:', err?.message || err);
+                }
+            }
+            return rowsOut.map((d) => {
+                const documents = byDemande.get(d.id) || [];
+                const extra = parseExtraInfo(d.extra_info);
+                return {
+                    ...d,
+                    documentsCount: documents.length,
+                    missingDocuments: computeMissingDocuments(PRE_VALIDATION_DOCUMENTS, { extra, documents }),
+                    cardSaved: isCardSavedOnly(extra),
+                };
+            });
         },
 
         async getInscriptionsNonFinalisees() {
@@ -395,18 +422,25 @@ export function createDataService({
          * Renvoie true seulement si elle était encore en attente de paiement (premier passage),
          * pour que l'email de bienvenue ne parte qu'une fois.
          */
-        async confirmDemandePayment(id, sessionId = null, customerId = null) {
+        async confirmDemandePayment(id, sessionId = null, customerId = null, { session = null } = {}) {
             const res = await conn.execute('SELECT status, extra_info FROM demandes WHERE id = ?', [id]);
             const row = res.rows[0];
             if (!row || row.status !== 'en_attente_paiement') return false;
             const existing = parseExtraInfo(row.extra_info);
+            // Depuis le 14/12/2026 : session `setup` = carte enregistrée, 0 € prélevé (paid_at posé à la validation).
+            // Session de paiement (anciennes demandes, codes promo à 100 % d'avant) : payée tout de suite, comme avant.
+            const paymentPatch = isSetupSession(session)
+                ? cardSavedPatch(session)
+                : {
+                    paid_at: new Date().toISOString(),
+                    ...(sessionId ? { stripe_session_id: sessionId } : {}),
+                    ...(customerId ? { stripe_customer_id: customerId } : {}),
+                };
             const merged = {
                 ...existing,
-                // Payée via Checkout = prix de la grille actuelle (même pour une demande ancienne).
+                // Via Checkout = prix de la grille actuelle (même pour une demande ancienne).
                 grille_tarifaire: PRICING_GRID,
-                paid_at: new Date().toISOString(),
-                ...(sessionId ? { stripe_session_id: sessionId } : {}),
-                ...(customerId ? { stripe_customer_id: customerId } : {}),
+                ...paymentPatch,
             };
             // Mise à jour conditionnelle : si le webhook et le retour navigateur arrivent en même
             // temps, un seul des deux passe (et un seul email de bienvenue part).
@@ -420,6 +454,19 @@ export function createDataService({
         async getDemandeById(id) {
             const res = await conn.execute('SELECT * FROM demandes WHERE id = ?', [id]);
             return res.rows[0];
+        },
+
+        /** Carte remplacée par le client (après un refus bancaire à la validation) : nouvelle session `setup`. */
+        async updateDemandeCard(id, session) {
+            const res = await conn.execute('SELECT status, extra_info FROM demandes WHERE id = ?', [id]);
+            const row = res.rows[0];
+            if (!row || row.status !== 'en_attente' || !isSetupSession(session)) return false;
+            const existing = parseExtraInfo(row.extra_info);
+            if (existing.stripe_session_id === session.id) return false; // rejeu (webhook + retour navigateur)
+            if (existing.stripe_subscription_id) return false; // déjà prélevé : la carte se change via le portail Stripe
+            const merged = { ...existing, ...cardSavedPatch(session), card_replaced_at: new Date().toISOString() };
+            await conn.execute('UPDATE demandes SET extra_info = ? WHERE id = ?', [JSON.stringify(merged), id]);
+            return true;
         },
 
         async getDemandeBySessionId(sessionId) {
@@ -472,10 +519,53 @@ export function createDataService({
             const since = parisDateIso();
 
             const finalExtraInfo = normalizeSubscriptionExtra(parseExtraInfo(d.extra_info));
+            const baseDisplayName = [finalExtraInfo.prenom, finalExtraInfo.nom].filter(Boolean).join(' ').trim()
+                || String(d.clientName || '').replace(/\s*-?\s*📞.*$/, '').trim();
+
+            // Inscription « carte d'abord » : le 1er paiement est prélevé MAINTENANT, avec la carte enregistrée au tunnel.
+            // Carte refusée → aucun abonnement, le dossier reste en attente, le client est prévenu, l'admin voit pourquoi.
+            let charge = null;
+            if (isCardSavedOnly(finalExtraInfo)) {
+                const stripe = typeof getStripe === 'function' ? getStripe() : null;
+                if (!stripe) throw new Error('Stripe indisponible : le 1er paiement ne peut pas être prélevé, dossier non validé. Réessayez dans un instant.');
+                try {
+                    charge = await chargeSignupSubscription(stripe, {
+                        demandeId: id, email: d.email, clientName: baseDisplayName,
+                        planId: d.plan || finalExtraInfo.offre, interval: finalExtraInfo.frequence === 'annuel' ? 'year' : 'month',
+                        extra: finalExtraInfo,
+                    });
+                } catch (err) {
+                    if (err instanceof SignupPaymentDeclined) {
+                        const declined = { ...finalExtraInfo, card_declined_at: new Date().toISOString(), card_declined_reason: err.message };
+                        await conn.execute('UPDATE demandes SET extra_info = ? WHERE id = ?', [JSON.stringify(declined), id]);
+                        try {
+                            if (d.email) await sendEmail({ email: d.email, nom: baseDisplayName || 'Client', type: 'card_declined', notes: err.message });
+                        } catch (mailErr) {
+                            console.error('Email « carte refusée » non envoyé :', mailErr);
+                        }
+                        throw new Error(`Carte refusée par la banque (${err.message}). Rien n'a été prélevé et le dossier reste en attente : le client a reçu un email pour enregistrer une autre carte.`);
+                    }
+                    throw err;
+                }
+                // L'abonnement existe : on le note tout de suite sur la demande. Si la suite échoue (base), une nouvelle
+                // validation reprendra cet abonnement au lieu d'en créer un second.
+                finalExtraInfo.stripe_subscription_id = charge.subscriptionId;
+                if (charge.paymentMethodId) finalExtraInfo.stripe_payment_method_id = charge.paymentMethodId;
+                finalExtraInfo.first_payment = { kind: charge.kind, invoiceId: charge.invoiceId, amountCents: charge.amountCents, at: new Date().toISOString() };
+                if (charge.kind === 'charged') {
+                    finalExtraInfo.payment_status = 'paid';
+                    finalExtraInfo.paid_at = new Date().toISOString();
+                } else {
+                    finalExtraInfo.payment_action_url = charge.hostedInvoiceUrl || null;
+                }
+                delete finalExtraInfo.card_declined_at;
+                delete finalExtraInfo.card_declined_reason;
+                await conn.execute('UPDATE demandes SET extra_info = ? WHERE id = ?', [JSON.stringify(finalExtraInfo), id]);
+            }
+
             const paidAt = Date.parse(finalExtraInfo.paid_at || '');
             const sinceNew = Number.isFinite(paidAt) ? parisDateIso(new Date(paidAt)) : since;
-            const displayName = [finalExtraInfo.prenom, finalExtraInfo.nom].filter(Boolean).join(' ').trim()
-                || String(d.clientName || '').replace(/\s*-?\s*📞.*$/, '').trim();
+            const displayName = baseDisplayName;
             const address = resolvePersonalAddress({}, finalExtraInfo).slice(0, 255);
             const phone = String(finalExtraInfo.telephone || '').slice(0, 50);
             let extraInfoStr = JSON.stringify(finalExtraInfo);
@@ -495,7 +585,8 @@ export function createDataService({
                 // « enregistrez votre carte », plus de bannière « paiement en attente ».
                 if (finalExtraInfo.stripe_session_id || finalExtraInfo.stripe_customer_id) {
                     for (const key of ['payment_token', 'payment_requested_at', 'payment_reminders_sent']) delete reactivated[key];
-                    reactivated.payment_status = 'paid';
+                    // 3-D Secure à confirmer (carte enregistrée, 1er paiement pas encore encaissé) : on ne dit pas « payé ».
+                    reactivated.payment_status = finalExtraInfo.payment_status === 'card_saved' ? 'card_saved' : 'paid';
                 }
                 extraInfoStr = JSON.stringify(reactivated);
                 const keptClerkId = d.clerkId || existingRow.clerkId || '';
@@ -550,7 +641,10 @@ export function createDataService({
             let emailSent = false;
             if (d.email) {
                 try {
-                    await sendEmail({ email: d.email, nom: displayName || 'Client', type: 'approval' });
+                    await sendEmail({
+                        email: d.email, nom: displayName || 'Client', type: 'approval',
+                        ...(charge ? { amountCharged: charge.amountCents / 100, frequence: finalExtraInfo.frequence, paymentActionUrl: charge.kind === 'requires_action' ? charge.hostedInvoiceUrl : undefined } : {}),
+                    });
                     emailSent = true;
                 } catch (err) {
                     console.error('Email de validation non envoyé :', err);
@@ -570,7 +664,46 @@ export function createDataService({
                 }
             }
 
-            return { ...d, id: clientId, emailSent };
+            return { ...d, id: clientId, emailSent, firstPayment: charge ? { kind: charge.kind, amount: charge.amountCents / 100, subscriptionId: charge.subscriptionId } : null };
+        },
+
+        /**
+         * Refus d'un dossier : aucun prélèvement (la carte enregistrée est détachée), le client est prévenu, puis la
+         * demande est supprimée (compte de connexion, documents, messages compris).
+         * @returns {{ stripe: string, emailSent: boolean, alreadyCharged: boolean }}
+         */
+        async refuserDemande(id, { reason = '' } = {}) {
+            const d = await service.getDemandeById(id);
+            if (!d) return undefined;
+            const extra = parseExtraInfo(d.extra_info);
+            const report = { id, stripe: 'none', emailSent: false, alreadyCharged: false };
+            const stripe = typeof getStripe === 'function' ? getStripe() : null;
+            if (isCardSavedOnly(extra) && !extra.stripe_subscription_id) {
+                if (stripe && extra.stripe_customer_id) {
+                    try {
+                        report.stripe = await releaseSavedCard(stripe, { customerId: extra.stripe_customer_id });
+                    } catch (err) {
+                        // Sans abonnement, une carte laissée sur la fiche Stripe ne peut rien prélever : on ne bloque pas le refus.
+                        console.error('Refus : carte Stripe non détachée', err?.message || err);
+                        report.stripe = 'error';
+                    }
+                }
+            } else if (extra.stripe_session_id || extra.stripe_subscription_id || extra.paid_at) {
+                // Ancienne demande payée au tunnel (ou abonnement déjà créé) : le remboursement se fait dans Stripe.
+                report.alreadyCharged = true;
+                report.stripe = 'already_charged';
+            }
+            if (d.email) {
+                const nom = [extra.prenom, extra.nom].filter(Boolean).join(' ').trim() || String(d.clientName || '').replace(/\s*-?\s*📞.*$/, '').trim();
+                try {
+                    await sendEmail({ email: d.email, nom: nom || 'Client', type: 'demande_refusee', notes: String(reason || '').slice(0, 500) });
+                    report.emailSent = true;
+                } catch (err) {
+                    console.error('Email de refus non envoyé :', err);
+                }
+            }
+            await service.deleteDemande(id);
+            return report;
         },
 
         /**
@@ -690,6 +823,14 @@ export function createDataService({
             }
             await conn.execute('DELETE FROM demandes WHERE id = ?', [id]);
             await conn.execute('DELETE FROM messages WHERE clientId = ?', [id]);
+            // Pièces déposées depuis l'espace client avant validation (identifiant de la demande).
+            for (const [label, sql] of [['documents', 'DELETE FROM documents WHERE clientId = ?'], ['réservations', 'DELETE FROM bookings WHERE clientId = ?']]) {
+                try {
+                    await conn.execute(sql, [id]);
+                } catch (err) {
+                    console.warn(`Suppression de la demande : ${label} non effacés`, err?.message || err);
+                }
+            }
         },
 
         // --- MAIL ---
