@@ -9,11 +9,8 @@ Légende : ✅ fait et commité · 🟡 codé, en attente (voir « Blocages ») 
 
 ## Blocages actuels
 
-1. **Approbation du générateur PDF** : `src/utils/pdfGenerator.js` est protégé par empreinte. Tant que la commande
-   `node scripts/check-protected-files.mjs --approve src/utils/pdfGenerator.js` n'est pas lancée par le
-   propriétaire, la vérification complète échoue sur un test et **plus aucun commit n'est possible**
-   (tâches T05, T10 à T13 en attente dans l'arbre de travail).
-2. **Push** : 4 commits (prix 12,80 €, T01) attendent `git push`.
+1. **Push** : le commit `b6eac0f` (procuration + paiement « carte d'abord ») attend `git push`.
+2. **Essai réel Stripe** à faire après mise en ligne (inscription avec le code test, validation, contrôle du Dashboard).
 
 ## Exclus sur demande (14/12/2026)
 
@@ -33,17 +30,17 @@ Légende : ✅ fait et commité · 🟡 codé, en attente (voir « Blocages ») 
 | T05 | 1.3 | Contrat : annexe « Attestation sur l'honneur : documents comptables et lieux d'activité » remplie depuis le formulaire | ⬜ |
 | T06 | 1.3 | Contrat p. 9 : remise du code promo en clair (« 1er mois offert »), mise en page ; art. 4.2 : retirer SEPA | ⬜ |
 | T07 | 1.4 | Fenêtre de signature : lien « Lire mon contrat », case obligatoire « J'ai lu et j'accepte », horodatage enregistré | ⬜ |
-| T08 | 1.5 | Procuration : étape « déposer à La Poste », statut « Déposée », relance, PDF (cadre La Poste vide, adresse, signature), formulaire prérempli et validé | 🟡 codé et testé, attend le blocage 1 |
+| T08 | 1.5 | Procuration : étape « déposer à La Poste », statut « Déposée », relance, PDF (cadre La Poste vide, adresse, signature), formulaire prérempli et validé | ✅ `b6eac0f` |
 | T09 | 1.6 | Écran « Choisissez votre formule » : cartes empilées sous ~900 px, vérif à 800 et 375 px | ⬜ |
 
 ## Priorité 2 : inscription en 4 étapes, carte sans débit
 
 | # | Tâche | État |
 |---|---|---|
-| T10 | Stripe : carte enregistrée sans débit (session `setup`), prix annoncé sur la page Stripe | 🟡 codé et testé, attend le blocage 1 |
-| T11 | Validation admin = création de l'abonnement et 1er prélèvement ; carte refusée = dossier en attente + email ; 3-D Secure géré | 🟡 codé, 28 tests de bout en bout (`signupCardFirst`), attend le blocage 1 |
-| T12 | Refus admin = carte détachée, 0 € débité, email au client, demande supprimée | 🟡 codé (serveur + admin) et testé, attend le blocage 1 |
-| T13 | Relances « déposez vos justificatifs » (J+1, J+3, J+7, J+14) + alerte admin « dossier complet à valider » | 🟡 codé et testé, attend le blocage 1 |
+| T10 | Stripe : carte enregistrée sans débit (session `setup`), prix annoncé sur la page Stripe | ✅ `b6eac0f` |
+| T11 | Validation admin = création de l'abonnement et 1er prélèvement ; carte refusée = dossier en attente + email ; 3-D Secure géré | ✅ `b6eac0f` (36 tests de bout en bout) |
+| T12 | Refus admin = carte détachée, 0 € débité, email au client, demande supprimée | ✅ `b6eac0f` |
+| T13 | Relances « déposez vos justificatifs » (J+1, J+3, J+7, J+14) + alerte admin « dossier complet à valider » | ✅ `b6eac0f` |
 | T14 | Tunnel en 4 écrans : Projet (avec « Je crée ma société », liste des documents, case « J'ai ces documents ») · Coordonnées (nom, prénom, email, téléphone) · Offre (formules + mensuel/annuel, `plan=` conservé) · Paiement | ⬜ |
 | T15 | Supprimer l'écran « Adresse » et les fenêtres « C'est compris » | ⬜ (avec T14) |
 | T16 | Espace client « Compléter mon dossier » après paiement : naissance, nationalité, adresse, qualité, société, R123-168, justificatifs | ⬜ |
@@ -53,7 +50,7 @@ Légende : ✅ fait et commité · 🟡 codé, en attente (voir « Blocages ») 
 | T20 | Création du compte après paiement : prénom et nom préremplis | ⬜ |
 | T21 | Client connecté : bouton « Domicilier une autre société » | ⬜ |
 | T22 | Question documents comptables : texte d'aide, jamais « chez Domiciliation Pas Cher », domicile prérempli | ⬜ |
-| T23 | Textes du tunnel, de l'accueil (retour Stripe), de l'espace client en attente et de l'admin alignés sur « carte enregistrée, prélèvement à la validation » | 🟡 fait (bouton « Enregistrer ma carte · 0 € aujourd'hui ») ; bouton « Enregistrer une autre carte » ajouté dans l'onglet Paiement de l'espace client (contrôle du 14/12) |
+| T23 | Textes du tunnel, de l'accueil (retour Stripe), de l'espace client en attente et de l'admin alignés sur « carte enregistrée, prélèvement à la validation » | ✅ `b6eac0f` (bouton « Enregistrer ma carte · 0 € aujourd'hui ») ; bouton « Enregistrer une autre carte » ajouté dans l'onglet Paiement de l'espace client (contrôle du 14/12) |
 
 ## Priorité 3 : espace client
 
@@ -124,3 +121,4 @@ Légende : ✅ fait et commité · 🟡 codé, en attente (voir « Blocages ») 
   produit « à la volée », refusé par la vraie API ; le prix Stripe est maintenant créé d'abord (comme le changement de formule). Le Stripe
   simulé des tests refuse désormais cette forme. **À faire après mise en ligne : un essai réel avec le code test** (inscription, validation,
   contrôle du prélèvement dans le Dashboard Stripe), car aucun test automatique ne parle au vrai Stripe.
+- 14/12 : verrou PDF approuvé par le propriétaire, vérification complète verte, commit `b6eac0f`.
