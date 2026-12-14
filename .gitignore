@@ -30,3 +30,6 @@ dist-ssr
 
 # Le modèle de variables (sans valeurs) doit être versionné.
 !.env.example
+
+# Notes locales contenant des clés (jamais poussées)
+*.local.md
