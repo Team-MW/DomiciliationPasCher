@@ -7,9 +7,8 @@
  *   npm run smoke -- https://… --json rapport.json    → enregistre aussi le résultat brut
  *   npm run smoke -- http://localhost:5173 --dist dist → analyse aussi le build local (fuites)
  *
- * Sonde SMTP : POST /api/email avec un type public SANS destinataire. Le serveur vérifie la
- * configuration SMTP avant le destinataire : 400 « email requis » = SMTP configuré,
- * 500 = SMTP manquant. Aucun email ne part dans les deux cas.
+ * Sonde email : POST /api/email avec un type public SANS destinataire → 400 attendu, aucun email ne part.
+ * La configuration SMTP elle-même n'est plus vérifiable sans connexion (variables SMTP_* dans Vercel).
  *
  * Aucune valeur secrète n'est affichée : seulement « trouvé / absent ».
  * Code de sortie 0 = tous les contrôles OK, 1 = au moins un échec.
@@ -92,17 +91,20 @@ async function checkHeaders() {
 }
 
 async function checkSmtp() {
-    // Type public + aucun destinataire : vérifie la config SMTP sans jamais envoyer.
-    const r = await request('/api/email', { method: 'POST', body: { type: 'consultation_creation' } });
+    // Depuis le 16/12/2026, « consultation_creation » est réservé à l'administration (public, il permettait d'écrire à
+    // n'importe quelle adresse depuis notre SMTP) : aucun type public ne vérifie plus SMTP avant le destinataire.
+    // On contrôle donc seulement que le formulaire public refuse une requête vide, sans jamais rien envoyer.
+    const r = await request('/api/email', { method: 'POST', body: { type: 'contact_advisor' } });
     const msg = String(r.json?.error || r.json?.message || '');
     if (r.status === 400 && /email/i.test(msg)) {
-        add('SMTP', 'Configuration SMTP du serveur', 'ok', 'configurée (le serveur a refusé la requête vide sans erreur SMTP)');
+        add('SMTP', 'Formulaire public d’email : requête vide refusée', 'ok', 'aucun email envoyé');
     } else if (r.status === 500) {
-        add('SMTP', 'Configuration SMTP du serveur', 'fail',
-            /SMTP/i.test(msg) ? 'MANQUANTE sur ce serveur (redéployer après ajout des variables)' : `erreur serveur : ${short(r)}`);
+        add('SMTP', 'Formulaire public d’email : requête vide refusée', 'fail',
+            /SMTP/i.test(msg) ? 'configuration SMTP MANQUANTE sur ce serveur (redéployer après ajout des variables)' : `erreur serveur : ${short(r)}`);
     } else {
-        add('SMTP', 'Configuration SMTP du serveur', 'fail', short(r));
+        add('SMTP', 'Formulaire public d’email : requête vide refusée', 'fail', short(r));
     }
+    add('SMTP', 'Configuration SMTP du serveur', 'na', 'non vérifiable sans connexion (variables SMTP_* : voir Vercel)');
 }
 
 async function checkApiSecurity() {
