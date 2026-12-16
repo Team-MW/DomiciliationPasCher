@@ -4,6 +4,7 @@ import { fichesData } from '../../data/fichesData';
 import { useTranslation } from '../../i18n/LanguageContext';
 import usePageMeta, { toMetaDescription } from '../../components/Seo/usePageMeta';
 import './FicheDetail.css';
+import HeroSkyline from '../../components/HeroSkyline/HeroSkyline';
 
 const FicheDetail = () => {
     const { slug } = useParams();
@@ -33,7 +34,8 @@ const FicheDetail = () => {
 
     return (
         <div className="page-wrapper" style={{ background: '#FAFBFF' }}>
-            <header className="fd-header">
+            <header className="fd-header has-skyline">
+                <HeroSkyline align="right" />
                 <div className="container">
                     <Link to="/fiches-pratiques" className="fd-back">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>

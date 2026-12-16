@@ -2,7 +2,9 @@ import { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from '../../i18n/LanguageContext';
 import usePageMeta from '../../components/Seo/usePageMeta';
+import FaqAccordion from '../../components/FaqAccordion/FaqAccordion';
 import './Services.css';
+import HeroSkyline from '../../components/HeroSkyline/HeroSkyline';
 
 /* ─── Sub-components ────────────────────────────────── */
 
@@ -22,24 +24,6 @@ function StepCard({ step, last }) {
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
                     </Link>
                 )}
-            </div>
-        </div>
-    );
-}
-
-function FaqItem({ q, a, open, onToggle }) {
-    return (
-        <div className={`faq-item ${open ? 'open' : ''}`}>
-            <button className="faq-question" onClick={onToggle} aria-expanded={open}>
-                <span>{q}</span>
-                <span className="faq-chevron" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                        <polyline points="6 9 12 15 18 9" />
-                    </svg>
-                </span>
-            </button>
-            <div className="faq-answer">
-                <div className="faq-answer-inner">{a}</div>
             </div>
         </div>
     );
@@ -68,7 +52,6 @@ export default function Services() {
     const courrierSteps = tr.services.courrier.steps;
     const creationSteps = tr.services.creation.steps;
     const serviceFaqs = tr.services.faqs.items;
-    const [openFaq, setOpenFaq] = useState(null);
 
     usePageMeta({
         title: tr.services.pageTitle,
@@ -84,7 +67,8 @@ export default function Services() {
         <main ref={pageRef} style={{ paddingTop: 'var(--navbar-height)' }}>
 
             {/* ══ HEADER ══ */}
-            <section className="page-header">
+            <section className="page-header has-skyline">
+                <HeroSkyline />
                 <div className="container">
                     <div className="page-header-content animate-in">
                         <div className="section-eyebrow">{tr.services.header.eyebrow}</div>
@@ -301,15 +285,8 @@ export default function Services() {
                             {tr.services.faqs.title} <span>{tr.services.faqs.titleHighlight}</span>
                         </h2>
                     </div>
-                    <div className="faq-grid animate-in">
-                        {serviceFaqs.map((faq, i) => (
-                            <FaqItem
-                                key={i}
-                                {...faq}
-                                open={openFaq === i}
-                                onToggle={() => setOpenFaq(openFaq === i ? null : i)}
-                            />
-                        ))}
+                    <div className="animate-in">
+                        <FaqAccordion items={serviceFaqs} className="services-faq" />
                     </div>
                 </div>
             </section>

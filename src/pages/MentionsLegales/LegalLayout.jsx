@@ -1,3 +1,4 @@
+import HeroSkyline from '../../components/HeroSkyline/HeroSkyline';
 import './LegalLayout.css';
 /** Mise en page commune aux pages légales (mentions légales, CGV, confidentialité). */
 
@@ -44,32 +45,21 @@ export function DraftBanner() {
 
 export default function LegalLayout({ title, subtitle, draft = false, children }) {
     return (
-        <div className="page-wrapper" style={{ paddingBottom: '80px' }}>
-            <section className="section" style={{ background: '#F8FAFF' }}>
-                <div className="container" style={{ maxWidth: '900px' }}>
-                    <header style={{ marginBottom: '48px', textAlign: 'center' }}>
-                        <h1 style={{
-                            fontFamily: 'Outfit, sans-serif',
-                            fontSize: 'clamp(30px, 6vw, 42px)',
-                            fontWeight: 800,
-                            color: '#0F172A',
-                            marginBottom: '16px'
-                        }}>{title}</h1>
-                        {subtitle && <p style={{ color: '#64748B', fontSize: '18px' }}>{subtitle}</p>}
+        <div className="page-wrapper legal-page">
+            <section className="legal-hero has-skyline">
+                <HeroSkyline />
+                <div className="container legal-container">
+                    <header className="legal-header">
+                        <h1 className="legal-title">{title}</h1>
+                        {subtitle && <p className="legal-subtitle">{subtitle}</p>}
                     </header>
+                </div>
+            </section>
 
+            <section className="legal-body">
+                <div className="container legal-container">
                     {draft && <DraftBanner />}
-
-                    <div className="legal-content" style={{
-                        background: 'white',
-                        padding: 'clamp(20px, 5vw, 40px)',
-                        borderRadius: '24px',
-                        border: '1px solid #E2E8F0',
-                        boxShadow: '0 4px 20px rgba(0,0,0,0.03)',
-                        lineHeight: '1.7',
-                        color: '#334155',
-                        overflowWrap: 'anywhere',
-                    }}>
+                    <div className="legal-content">
                         {children}
                     </div>
                 </div>

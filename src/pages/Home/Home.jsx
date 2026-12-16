@@ -7,6 +7,9 @@ import { PLAN_CATALOG, annualHt } from '../../data/plans';
 import usePageMeta from '../../components/Seo/usePageMeta';
 import { pushPurchaseEvent } from '../../utils/purchaseEvent';
 import HeroBuilding from './HeroBuilding';
+import PlanCarousel from './PlanCarousel';
+import FaqAccordion from '../../components/FaqAccordion/FaqAccordion';
+import { CONTACT_PHONE_DISPLAY, CONTACT_PHONE_HREF } from '../../constants/contact';
 import './Home.css';
 
 
@@ -209,28 +212,9 @@ function StepsAnimator({ steps }) {
     );
 }
 
-function FaqItem({ q, a, open, onToggle }) {
-    return (
-        <div className={`faq-item ${open ? 'open' : ''}`}>
-            <button className="faq-question" onClick={onToggle} aria-expanded={open}>
-                <span>{q}</span>
-                <span className="faq-chevron" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                        <polyline points="6 9 12 15 18 9" />
-                    </svg>
-                </span>
-            </button>
-            <div className="faq-answer">
-                <div className="faq-answer-inner">{a}</div>
-            </div>
-        </div>
-    );
-}
-
 export default function Home() {
     const { tr } = useTranslation();
     const lang = useCurrentLang();
-    const [openFaq, setOpenFaq] = useState(null);
     const pageRef = useAnimateOnScroll();
     const [showScrollTop, setShowScrollTop] = useState(false);
     const [showSuccessModal, setShowSuccessModal] = useState(false);
@@ -566,7 +550,13 @@ export default function Home() {
                             </div>
                         </div>
 
-                        <div className="ps-cards animate-in" style={{ animationDelay: '0.15s' }}>
+                        <div className="ps-cards-col animate-in" style={{ animationDelay: '0.15s' }}>
+                            <PlanCarousel
+                                labels={tr.home.pricing.plans.map((plan) => plan.name)}
+                                regionLabel={tr.home.pricing.carouselLabel}
+                                prevLabel={tr.home.pricing.prevPlan}
+                                nextLabel={tr.home.pricing.nextPlan}
+                            >
                             {tr.home.pricing.plans.map((plan, planIndex) => (
                                 <div key={plan.name} className={`ps-card${plan.badge ? ' ps-card-featured' : ''}`}>
                                     {plan.badge && <div className="psc-badge">{plan.badge}</div>}
@@ -591,6 +581,7 @@ export default function Home() {
                                     )}
                                 </div>
                             ))}
+                            </PlanCarousel>
                         </div>
                     </div>
                 </div>
@@ -683,16 +674,20 @@ export default function Home() {
                             <Link to="/tarifs" className="btn btn-primary faq-cta-btn">
                                 {tr.home.faqs.cta}
                             </Link>
+                            <a href={CONTACT_PHONE_HREF} className="faq-help">
+                                <span className="faq-help-icon" aria-hidden="true">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z" />
+                                    </svg>
+                                </span>
+                                <span className="faq-help-text">
+                                    <strong>{tr.home.faqs.helpTitle}</strong>
+                                    <span>{tr.home.faqs.helpText} {CONTACT_PHONE_DISPLAY}</span>
+                                </span>
+                            </a>
                         </div>
-                        <div className="faq-list animate-in" style={{ animationDelay: '0.1s' }}>
-                            {tr.home.faqs.items.map((faq, i) => (
-                                <FaqItem
-                                    key={i}
-                                    {...faq}
-                                    open={openFaq === i}
-                                    onToggle={() => setOpenFaq(openFaq === i ? null : i)}
-                                />
-                            ))}
+                        <div className="faq-list-col animate-in" style={{ animationDelay: '0.1s' }}>
+                            <FaqAccordion items={tr.home.faqs.items} />
                         </div>
                     </div>
                 </div>

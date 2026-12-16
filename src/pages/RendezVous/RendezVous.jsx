@@ -4,6 +4,7 @@ import { useTranslation } from '../../i18n/LanguageContext';
 import usePageMeta from '../../components/Seo/usePageMeta';
 import { CONTACT_EMAIL, CONTACT_PHONE_HREF, CONTACT_PHONE_DISPLAY } from '../../constants/contact';
 import './RendezVous.css';
+import HeroSkyline from '../../components/HeroSkyline/HeroSkyline';
 
 const CALENDLY_SCRIPT = 'https://assets.calendly.com/assets/external/widget.js';
 // Pas de valeur par défaut : l'ancienne pointait vers l'agenda du développeur
@@ -97,7 +98,8 @@ export default function RendezVous() {
 
     return (
         <main className="page-wrapper rdv-page">
-            <section className="rdv-hero">
+            <section className="rdv-hero has-skyline">
+                <HeroSkyline />
                 <div className="container">
                     <div className="rdv-hero-inner">
                         <div className="section-eyebrow">{tr.rendezVous.eyebrow}</div>

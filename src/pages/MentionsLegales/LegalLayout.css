@@ -1,4 +1,69 @@
 /* Pages légales (mentions, CGV, confidentialité) */
+.legal-page {
+    padding-bottom: 80px;
+    background: #F8FAFF;
+}
+
+.legal-container {
+    max-width: 900px;
+}
+
+/* En-tête : titre centré sur le fond « rue d'immeubles » (components/HeroSkyline). */
+.legal-hero {
+    padding: 72px 0 96px;
+    background: linear-gradient(160deg, #EEF4FF 0%, #F8FAFF 55%, #EFF6FF 100%);
+    border-bottom: 1px solid #E2E8F0;
+}
+
+.legal-header {
+    text-align: center;
+}
+
+.legal-title {
+    font-family: Outfit, sans-serif;
+    font-size: clamp(30px, 6vw, 42px);
+    font-weight: 800;
+    color: #0F172A;
+    margin: 0 0 16px;
+}
+
+.legal-subtitle {
+    max-width: 640px;
+    margin: 0 auto;
+    color: #64748B;
+    font-size: 18px;
+    line-height: 1.6;
+}
+
+.legal-body {
+    padding-top: 48px;
+}
+
+.legal-content {
+    background: #FFFFFF;
+    padding: clamp(20px, 5vw, 40px);
+    border-radius: 24px;
+    border: 1px solid #E2E8F0;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.03);
+    line-height: 1.7;
+    color: #334155;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 700px) {
+    .legal-hero {
+        padding: 48px 0 40px;
+    }
+
+    .legal-subtitle {
+        font-size: 15px;
+    }
+
+    .legal-body {
+        padding-top: 28px;
+    }
+}
+
 .legal-content p,
 .legal-content ul,
 .legal-content ol {

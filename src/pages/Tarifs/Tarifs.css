@@ -333,69 +333,6 @@
     color: var(--gray-600);
 }
 
-/* ── FAQ ── */
-.faq-list {
-    max-width: 780px;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-}
-
-.faq-item {
-    background: white;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    overflow: hidden;
-    transition: var(--transition);
-}
-
-.faq-item[open],
-.faq-item:hover {
-    border-color: var(--primary);
-}
-
-.faq-item[open] {
-    box-shadow: var(--shadow-md);
-}
-
-.faq-question {
-    padding: 20px 22px;
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--text-dark);
-    cursor: pointer;
-    list-style: none;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    user-select: none;
-}
-
-.faq-question::-webkit-details-marker {
-    display: none;
-}
-
-.faq-icon {
-    flex-shrink: 0;
-    color: var(--primary);
-    transition: transform 0.2s;
-}
-
-.faq-item[open] .faq-icon {
-    transform: rotate(180deg);
-}
-
-.faq-answer {
-    padding: 0 22px 20px;
-    font-size: 14px;
-    color: var(--text-muted);
-    line-height: 1.75;
-    border-top: 1px solid var(--border);
-    padding-top: 16px;
-}
-
 /* ── Final CTA ── */
 .final-cta {
     background: linear-gradient(135deg, var(--primary) 0%, #0F3399 100%);
@@ -486,11 +423,6 @@
 
     /* Spaces grid */
     .spaces-grid {
-        grid-template-columns: 1fr;
-    }
-
-    /* FAQ section */
-    .tarifs-faq-grid {
         grid-template-columns: 1fr;
     }
 }
@@ -611,4 +543,10 @@
 @media (max-width: 480px) {
     .billing-toggle button { padding: 9px 16px; font-size: 14px; }
     .room-block { font-size: 14px; }
+}
+
+/* FAQ : liste centrée (mise en forme dans components/FaqAccordion). */
+.tarifs-faq {
+    max-width: 820px;
+    margin: 0 auto;
 }

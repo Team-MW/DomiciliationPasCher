@@ -229,6 +229,9 @@ export default {
 
     pricing: {
       eyebrow: 'Tarification transparente',
+      carouselLabel: 'Nos formules : faites glisser pour les comparer',
+      prevPlan: 'Formule précédente',
+      nextPlan: 'Formule suivante',
       title: 'La domiciliation',
       titleHighlight: 'au juste prix',
       desc: 'Pas de frais cachés, pas de mauvaise surprise.',
@@ -304,6 +307,8 @@ export default {
       titleHighlight: 'fréquentes',
       intro: "Tout ce que vous devez savoir sur la domiciliation d'entreprise en France.",
       cta: 'Voir nos offres',
+      helpTitle: 'Une autre question ?',
+      helpText: 'Appelez-nous au',
       items: [
         {
           q: "Qu'est-ce que la domiciliation d'entreprise ?",

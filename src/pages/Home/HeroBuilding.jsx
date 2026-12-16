@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { Windows, Tree as BaseTree } from '../../components/HeroSkyline/buildingParts';
 
 /** Niveau du sol dans la scène (viewBox 900 × 500). */
 const GROUND = 450;
@@ -35,39 +36,9 @@ function useMediaQuery(query) {
     return matches;
 }
 
-/** Fenêtres d'une façade : grille de rectangles (lit = fenêtres éclairées, qui scintillent doucement). */
-function Windows({ x, y, cols, rows, w, h, gapX, gapY, fill, lit = [] }) {
-    const cells = [];
-    for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-            const isLit = lit.includes(`${r}-${c}`);
-            cells.push(
-                <rect
-                    key={`${r}-${c}`}
-                    x={x + c * (w + gapX)}
-                    y={y + r * (h + gapY)}
-                    width={w}
-                    height={h}
-                    rx="1.5"
-                    fill={isLit ? '#FDE68A' : fill}
-                    className={isLit ? 'hero-bld-window-lit' : undefined}
-                />,
-            );
-        }
-    }
-    return <g>{cells}</g>;
-}
-
-/** Arbre stylisé posé sur le trottoir. */
-function Tree({ x, scale = 1 }) {
-    return (
-        <g transform={`translate(${x} ${GROUND}) scale(${scale})`}>
-            <rect x="-2.5" y="-18" width="5" height="18" rx="1.5" fill="#8B6B47" />
-            <circle cx="0" cy="-30" r="15" fill="#34D399" />
-            <circle cx="-8" cy="-24" r="10" fill="#10B981" />
-            <circle cx="8" cy="-25" r="11" fill="#2DD4A3" />
-        </g>
-    );
+/** Arbre posé sur le trottoir de cette scène. */
+function Tree(props) {
+    return <BaseTree ground={GROUND} {...props} />;
 }
 
 /** Mur de boîtes aux lettres à côté de l'entrée : le courrier, cœur de la domiciliation. */

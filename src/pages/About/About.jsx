@@ -3,6 +3,7 @@ import { useTranslation } from '../../i18n/LanguageContext';
 import usePageMeta from '../../components/Seo/usePageMeta';
 import useScrollReveal from '../../hooks/useScrollReveal';
 import './About.css';
+import HeroSkyline from '../../components/HeroSkyline/HeroSkyline';
 
 export default function About() {
     const { tr } = useTranslation();
@@ -17,7 +18,8 @@ export default function About() {
     return (
         <main className="page-wrapper">
             {/* Hero */}
-            <section className="about-hero">
+            <section className="about-hero has-skyline">
+                <HeroSkyline />
                 <div className="container">
                     <div className="about-hero-content animate-in">
                         <div className="section-eyebrow">{tr.about.hero.eyebrow}</div>

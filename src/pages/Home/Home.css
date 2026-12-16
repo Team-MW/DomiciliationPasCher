@@ -910,11 +910,108 @@
     border-radius: 50%;
 }
 
+/* Formules sur une seule ligne qu'on fait glisser (PlanCarousel.jsx). Les marges internes laissent la place au badge,
+   au léger agrandissement de la formule mise en avant et aux ombres (un défilement horizontal coupe ce qui dépasse). */
+.ps-cards-col,
+.ps-carousel {
+    min-width: 0;
+}
+
 .ps-cards {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 28px;
+    position: relative;
+    display: flex;
+    gap: 24px;
     align-items: stretch;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scroll-padding-left: 6px;
+    overscroll-behavior-x: contain;
+    padding: 30px 6px 64px;
+    margin: -30px 0 -24px;
+    scrollbar-width: none;
+    outline: none;
+}
+
+.ps-cards::-webkit-scrollbar {
+    display: none;
+}
+
+.ps-cards:focus-visible {
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.6);
+    border-radius: 28px;
+}
+
+/* Deux formules entières visibles à la fois (aucune carte coupée) ; la troisième s'obtient en glissant ou avec les
+   flèches. */
+.ps-cards > .ps-card {
+    flex: 0 0 calc((100% - 24px) / 2);
+    min-width: 0;
+    scroll-snap-align: start;
+}
+
+/* Ombre plus courte dans la rangée : la grande ombre était coupée net par la zone de glissement */
+.ps-cards > .ps-card-featured {
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.3);
+}
+
+/* Tablette (formules sous le texte, pleine largeur) : les trois tiennent sur la ligne. */
+@media (min-width: 901px) and (max-width: 1100px) {
+    .ps-cards > .ps-card {
+        flex-basis: calc((100% - 48px) / 3);
+    }
+}
+
+.ps-carousel-nav {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+}
+
+.ps-nav-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: rgba(255, 255, 255, 0.1);
+    color: white;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.2s, opacity 0.2s;
+}
+
+.ps-nav-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.22);
+}
+
+.ps-nav-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.ps-dots {
+    display: flex;
+    gap: 8px;
+}
+
+.ps-dot {
+    width: 8px;
+    height: 8px;
+    padding: 0;
+    border: none;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.4);
+    cursor: pointer;
+    transition: width 0.25s, background 0.25s;
+}
+
+.ps-dot.is-active {
+    width: 24px;
+    background: white;
 }
 
 .ps-card {
@@ -1314,110 +1411,62 @@
 
 .faq-layout {
     display: grid;
-    grid-template-columns: 280px 1fr;
-    gap: 72px;
+    grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+    gap: 64px;
     align-items: start;
 }
 
-.faq-list {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
+/* Le titre reste visible pendant qu'on parcourt les questions (grand écran uniquement). */
+.faq-header {
+    position: sticky;
+    top: calc(var(--navbar-height, 72px) + var(--promo-h, 0px) + 32px);
 }
 
-.faq-item {
-    background: white;
-    border-radius: 14px;
-    border: 1px solid #E2E8F0;
-    overflow: hidden;
-    transition: border-color 0.2s, box-shadow 0.2s;
-}
-
-.faq-item:hover {
-    border-color: #CBD5E1;
-}
-
-.faq-item.open {
-    border-color: #BFDBFE;
-    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
-}
-
-.faq-question {
-    width: 100%;
-    background: none;
-    border: none;
-    padding: 18px 20px;
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-    cursor: pointer;
-    text-align: left;
-    font-family: 'Inter', sans-serif;
-    font-size: 15.5px;
-    font-weight: 600;
-    color: #0F172A;
-    line-height: 1.45;
-}
-
-.faq-question > span:first-child {
-    flex: 1;
+.faq-list-col {
     min-width: 0;
-    white-space: normal;
 }
 
-.faq-question:hover {
-    background: #F8FAFC;
+/* Encart « Une autre question ? » sous le bouton. */
+.faq-help {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 28px;
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: #FFFFFF;
+    border: 1px solid #DBEAFE;
+    text-decoration: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.faq-item.open .faq-question {
+.faq-help:hover {
+    border-color: #93C5FD;
+    box-shadow: 0 10px 24px -14px rgba(26, 86, 219, 0.35);
+}
+
+.faq-help-icon {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    background: #EFF6FF;
     color: #1A56DB;
 }
 
-.faq-chevron {
-    width: 32px;
-    height: 32px;
-    margin-top: 1px;
-    border-radius: 50%;
-    background: #F1F5F9;
+.faq-help-text {
     display: flex;
-    align-items: center;
-    justify-content: center;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 14px;
     color: #475569;
-    flex-shrink: 0;
-    transition: background 0.2s, color 0.2s, transform 0.2s;
 }
 
-.faq-item.open .faq-chevron {
-    background: #1A56DB;
-    color: white;
-    transform: rotate(180deg);
-}
-
-.faq-answer {
-    display: grid;
-    grid-template-rows: 0fr;
-    transition: grid-template-rows 0.28s ease;
-}
-
-.faq-item.open .faq-answer,
-.faq-item[open] .faq-answer {
-    grid-template-rows: 1fr;
-}
-
-.faq-answer-inner {
-    min-height: 0;
-    overflow: hidden;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    margin: 0 16px 16px;
-    padding: 14px 16px;
-    background: #F8FAFC;
-    border: 1px solid #EEF2F7;
-    border-radius: 10px;
-    font-size: 14.5px;
-    color: #334155;
-    line-height: 1.7;
+.faq-help-text strong {
+    color: #0F172A;
+    font-size: 15px;
 }
 
 /* ── FINAL CTA ── */
@@ -1623,7 +1672,11 @@
 
     .faq-layout {
         grid-template-columns: 1fr;
-        gap: 36px;
+        gap: 32px;
+    }
+
+    .faq-header {
+        position: static;
     }
 
     .stats-grid {
@@ -1797,10 +1850,22 @@
         padding: 60px 0;
     }
 
+    /* Mobile : une formule à la fois ; la rangée va jusqu'aux bords de l'écran et la suivante dépasse pour inviter
+       à glisser. */
     .ps-cards {
-        grid-template-columns: 1fr;
-        gap: 24px;
-        padding: 0 10px;
+        gap: 16px;
+        margin-left: calc(-1 * var(--container-pad));
+        margin-right: calc(-1 * var(--container-pad));
+        padding-left: var(--container-pad);
+        padding-right: var(--container-pad);
+        scroll-padding-left: var(--container-pad);
+        scroll-padding-right: var(--container-pad);
+    }
+
+    .ps-cards > .ps-card {
+        flex-basis: 82%;
+        scroll-snap-align: center;
+        text-align: left;
     }
 
     .ps-card {
@@ -1855,9 +1920,8 @@
     }
 
     /* FAQ */
-    .faq-header .btn {
-        width: 100%;
-        max-width: 300px;
+    .faq-help {
+        margin-top: 20px;
     }
 
     .faq-title {

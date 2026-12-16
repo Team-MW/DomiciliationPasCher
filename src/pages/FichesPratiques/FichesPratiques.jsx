@@ -3,6 +3,7 @@ import { fichesData } from '../../data/fichesData';
 import { useTranslation } from '../../i18n/LanguageContext';
 import usePageMeta from '../../components/Seo/usePageMeta';
 import './FichesPratiques.css';
+import HeroSkyline from '../../components/HeroSkyline/HeroSkyline';
 
 const FichesPratiques = () => {
     const { tr } = useTranslation();
@@ -24,7 +25,8 @@ const FichesPratiques = () => {
 
     return (
         <div className="page-wrapper" style={{ background: '#FAFBFF' }}>
-            <section className="fp-hero">
+            <section className="fp-hero has-skyline">
+                <HeroSkyline />
                 <div className="container">
                     <div className="fp-hero-inner">
                         <div className="section-eyebrow">{t.eyebrow}</div>

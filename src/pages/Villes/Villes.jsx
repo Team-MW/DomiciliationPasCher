@@ -6,6 +6,7 @@ import usePageMeta from '../../components/Seo/usePageMeta';
 import { sendContactAdvisorEmail } from '../../utils/emailService';
 import { DOMICILIATION_ADDRESS_ONE_LINE } from '../../../shared/company.js';
 import './Villes.css';
+import HeroSkyline from '../../components/HeroSkyline/HeroSkyline';
 
 // Indexé par département : le nom de la ville est traduit (« Тулуза » en russe).
 const cityImages = {
@@ -121,7 +122,8 @@ export default function Villes() {
     return (
         <main ref={pageRef} className="page-wrapper" style={{ background: '#FAFBFF' }}>
             {/* Hero Section */}
-            <section className="villes-hero section">
+            <section className="villes-hero section has-skyline">
+                <HeroSkyline />
                 <div className="container">
                     <div className="villes-hero-inner animate-in">
                         <div className="section-eyebrow">{tr.villes.hero.eyebrow}</div>

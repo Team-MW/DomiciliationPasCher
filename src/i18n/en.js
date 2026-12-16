@@ -229,6 +229,9 @@ export default {
 
     pricing: {
       eyebrow: 'Transparent pricing',
+      carouselLabel: 'Our plans: swipe to compare them',
+      prevPlan: 'Previous plan',
+      nextPlan: 'Next plan',
       title: 'Domiciliation',
       titleHighlight: 'at a fair price',
       desc: 'No hidden fees, no bad surprises.',
@@ -304,6 +307,8 @@ export default {
       titleHighlight: 'questions',
       intro: 'Everything you need to know about business domiciliation in France.',
       cta: 'View our plans',
+      helpTitle: 'Another question?',
+      helpText: 'Call us on',
       items: [
         {
           q: 'What is business domiciliation?',

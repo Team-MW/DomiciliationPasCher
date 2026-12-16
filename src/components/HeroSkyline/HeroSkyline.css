@@ -1,0 +1,98 @@
+/* Fond « rue d'immeubles » des en-têtes de page (composant HeroSkyline). */
+.has-skyline {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+}
+
+.has-skyline > .container {
+    position: relative;
+    z-index: 1;
+}
+
+.hero-skyline {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 0;
+    height: clamp(180px, 62%, 330px);
+    pointer-events: none;
+    opacity: 0.6;
+    -webkit-mask-image: linear-gradient(to top, #000 40%, transparent 100%);
+    mask-image: linear-gradient(to top, #000 40%, transparent 100%);
+}
+
+.hero-skyline svg {
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    height: 100%;
+    width: auto;
+    min-width: 100%;
+    aspect-ratio: 1440 / 300;
+    transform: translateX(-50%);
+}
+
+/* En-tête aligné à gauche : la rue entière, réduite, dans le coin droit (le titre garde le reste de la largeur). */
+.hero-skyline--right {
+    left: auto;
+    width: min(44%, 600px);
+    height: auto;
+    aspect-ratio: 1440 / 300;
+}
+
+.hero-skyline--right svg {
+    left: 0;
+    width: 100%;
+    min-width: 0;
+    transform: none;
+}
+
+.skyline-window-lit {
+    animation: skyline-glow 6s ease-in-out infinite;
+}
+
+@keyframes skyline-glow {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.55; }
+}
+
+/* Téléphone : bande plus basse et plus discrète, cadrée sur le centre de domiciliation, avec un espace réservé
+   sous le contenu pour que les immeubles ne passent pas derrière le texte. */
+@media (max-width: 700px) {
+    .has-skyline > .container {
+        padding-bottom: 76px;
+    }
+
+    .hero-skyline {
+        height: clamp(120px, 28%, 170px);
+        opacity: 0.5;
+    }
+
+    .hero-skyline svg {
+        left: auto;
+        right: -40px;
+        transform: none;
+    }
+
+    .hero-skyline--right {
+        width: 100%;
+        height: clamp(90px, 34%, 130px);
+        aspect-ratio: auto;
+        opacity: 0.4;
+    }
+
+    .hero-skyline--right svg {
+        left: auto;
+        right: -40px;
+        width: auto;
+        min-width: 100%;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .skyline-window-lit {
+        animation: none;
+    }
+}

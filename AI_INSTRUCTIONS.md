@@ -229,6 +229,8 @@ Navigateur ── fetch /api/* (jeton Clerk ajouté par src/utils/apiAuth.js)
 - Langues : `fr` dans le bundle, `en` / `ru` via `loadLanguage()` ; `main.jsx` précharge la langue
   initiale avant le rendu. Un test qui affiche en/ru doit faire `await loadLanguage('en')` avant.
 - Images : logo = SVG (`DomiciliationPasCher-Logo-11.svg`). Le PNG (1600 px, réduit le 16/12/2026 : à 8434 px il s’affichait pâle dans Chrome et pesait 300 Ko par contrat) ne sert qu’aux PDF. Visuel de l’accueil : `src/pages/Home/HeroBuilding.jsx` (SVG pleine hauteur de la section, classes `hero-bld-`).
+- En-têtes de page (16/12/2026) : fond « rue d’immeubles » `src/components/HeroSkyline/HeroSkyline.jsx` — classe `has-skyline` sur la section + `<HeroSkyline />` en premier enfant (`align="right"` si le titre est aligné à gauche). Éléments communs avec l’accueil dans `buildingParts.jsx`.
+- FAQ (16/12/2026) : toujours `src/components/FaqAccordion/FaqAccordion.jsx` (`items` = [{ q, a }]). Ne plus écrire de règles `.faq-item` / `.faq-question` / `.faq-answer` dans les CSS des pages : elles se contredisaient (réponses fermées qui dépassaient).
 - Polling : jamais quand l'onglet est caché (`document.hidden`).
 
 ## 7. Emails
