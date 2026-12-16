@@ -1,3 +1,4 @@
+import { isCardSavedOnly } from '../../../../shared/signupPayment.js';
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Icons } from './Icons';
@@ -6,6 +7,7 @@ import { appAlert } from '../../../components/AppDialog/dialogApi';
 import { parseExtraInfo } from '../../../utils/contractLegalFields';
 import { PLAN_CATALOG, clientPlanPricing, scanQuotaFor, currentQuotaPeriodStart } from '../../../data/plans';
 import { computeMissingDocuments } from '../../../../shared/documentRequest.js';
+import { firstPaymentPending } from '../../../../shared/dossierGate.js';
 
 import { DOMICILIATION_ADDRESS, postalAddressFor } from '../../../../shared/company.js';
 import GoogleReviewCard from './GoogleReviewCard';
@@ -48,14 +50,36 @@ export default function Overview({ mail = [], documents = [], bookings = [], cli
         const extra = parseExtraInfo(clientData.extra_info);
         const status = clientData.status;
         let next = null;
-        if (status === 'en_attente_validation') {
+        if (status === 'en_attente_validation' && extra.card_declined_at) {
+            // Carte refusée à la validation : une action est attendue du client, pas une simple attente.
+            next = {
+                key: 'card_declined',
+                title: t('espaceClient.payment.cardDeclinedTitle'),
+                body: t('espaceClient.payment.cardDeclinedBody').replace('{reason}', extra.card_declined_reason || ''),
+                next: t('espaceClient.payment.replaceCard'),
+                tab: 'paiement',
+                cta: t('espaceClient.payment.replaceCard'),
+            };
+        } else if (status === 'en_attente_validation') {
             next = {
                 key: 'wait',
                 title: t('espaceClient.overview.coachWaitTitle'),
-                body: t('espaceClient.overview.coachWaitBody'),
+                body: t(isCardSavedOnly(extra) ? 'espaceClient.overview.coachWaitBody' : 'espaceClient.overview.coachWaitBodyPaid'),
                 next: t('espaceClient.overview.coachWaitNext'),
                 tab: null,
                 cta: t('espaceClient.overview.coachGotIt'),
+            };
+        } else if (status === 'actif' && firstPaymentPending(extra)) {
+            // 1er paiement pas encore encaissé : la signature est bloquée (serveur compris) ; on envoie d'abord vers le paiement,
+            // jamais vers une signature impossible.
+            const confirm = extra.payment_status === 'card_saved';
+            next = {
+                key: 'pay',
+                title: t(confirm ? 'espaceClient.payment.confirmTitle' : 'espaceClient.payment.awaitingTitle'),
+                body: t(confirm ? 'espaceClient.payment.confirmBody' : 'espaceClient.payment.awaitingBody'),
+                next: t(confirm ? 'espaceClient.payment.confirmNow' : 'espaceClient.payment.payNow'),
+                tab: 'paiement',
+                cta: t(confirm ? 'espaceClient.payment.confirmNow' : 'espaceClient.payment.payNow'),
             };
         } else if (status === 'actif' && !extra.contractSigned) {
             next = {
@@ -111,7 +135,7 @@ export default function Overview({ mail = [], documents = [], bookings = [], cli
     // « Finalisez votre dossier » : ce qu'il reste à faire, dans l'ordre.
     const docsMissing = computeMissingDocuments(['statuts', 'kbis'], { extra, documents });
     const checklist = [
-        { key: 'paid', label: t('espaceClient.overview.itemPaid'), done: extra.payment_status !== 'pending', tab: 'paiement' },
+        { key: 'paid', label: t('espaceClient.overview.itemPaid'), done: !firstPaymentPending(extra), tab: 'paiement' },
         { key: 'contract', label: t('espaceClient.overview.itemContract'), done: Boolean(extra.contractSigned), tab: 'docs' },
         { key: 'procuration', label: t('espaceClient.overview.itemProcuration'), done: Boolean(extra.procurationSigned && extra.procurationDepositedAt), tab: 'docs' },
         { key: 'docs', label: t('espaceClient.overview.itemDocs'), done: docsMissing.length === 0, tab: 'docs' },
@@ -148,11 +172,19 @@ export default function Overview({ mail = [], documents = [], bookings = [], cli
                         <div className="ec-dash-steps-line" />
                         <div className="ec-dash-steps-line is-active" />
 
+                        {extra.card_declined_at ? (
+                            <button type="button" className="ec-dash-step is-current" onClick={() => go('paiement')} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, font: 'inherit' }}>
+                                <div className="ec-dash-step-dot" style={{ background: '#dc2626', color: 'white' }}>!</div>
+                                <div className="ec-dash-step-title">{t('espaceClient.payment.cardDeclinedTitle')}</div>
+                                <div className="ec-dash-step-hint">{t('espaceClient.payment.replaceCard')}</div>
+                            </button>
+                        ) : (
                         <div className="ec-dash-step is-done">
                             <div className="ec-dash-step-dot"><Icons.Check style={{ width: 18, height: 18 }} /></div>
-                            <div className="ec-dash-step-title">{t('espaceClient.overview.stepPay')}</div>
-                            <div className="ec-dash-step-hint">{t('espaceClient.overview.stepPayHint')}</div>
+                            <div className="ec-dash-step-title">{t(isCardSavedOnly(extra) ? 'espaceClient.overview.stepPay' : 'espaceClient.overview.stepPaid')}</div>
+                            <div className="ec-dash-step-hint">{t(isCardSavedOnly(extra) ? 'espaceClient.overview.stepPayHint' : 'espaceClient.overview.stepPaidHint')}</div>
                         </div>
+                        )}
                         <div className="ec-dash-step is-current">
                             <div className="ec-dash-step-dot">
                                 <span className="spinner" style={{ width: 18, height: 18, border: '3px solid rgba(59, 130, 246, 0.3)', borderTopColor: '#3B82F6', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
@@ -300,7 +332,7 @@ export default function Overview({ mail = [], documents = [], bookings = [], cli
                         </section>
                     )}
 
-                    <GoogleReviewCard compact />
+                    <GoogleReviewCard compact clientData={clientData} mailCount={mail.length} />
 
                     {setActiveTab && (
                         <button type="button" className="ecd-promo" onClick={() => go('compte-pro')}>

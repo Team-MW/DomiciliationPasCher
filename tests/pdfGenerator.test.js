@@ -205,7 +205,8 @@ describe('Fonctions utilitaires du générateur PDF', () => {
             await new Promise(resolve => setTimeout(resolve, 50));
             
             const textCalls = mockJsPdfMethods.text.mock.calls.map(call => call[0]);
-            expect(textCalls).toContain('Représentant légal : M./Mme Alice Martin  787878787');
+            // Audit du 10/12/2026 : plus de « M./Mme » ; le représentant légal est nommé tel quel.
+            expect(textCalls).toContain('Représentant légal : Alice Martin  787878787');
             expect(textCalls).toContain('Alice Corp ');
             textCalls.forEach(t => {
                 expect(t).not.toContain('📞');

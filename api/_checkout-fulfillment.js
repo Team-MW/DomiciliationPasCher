@@ -77,8 +77,25 @@ export async function fulfillCheckoutSession(session, { conn, baseUrl, sendEmail
         const customerId = typeof session.customer === 'string' ? session.customer : session.customer?.id || null;
         // Carte refusée à la validation puis remplacée par le client : nouvelle session `setup` sur une demande déjà
         // en attente → on met à jour la carte, sans 2e email de bienvenue.
-        if (isSetupSession(session) && demande.status === 'en_attente') {
+        // Rejeu de la MÊME session (webhook après le retour navigateur) : on ne s'arrête pas si l'email de bienvenue a
+        // échoué au premier passage (welcome_pending) — c'est justement ce 2e passage qui doit le renvoyer.
+        if (isSetupSession(session) && demande.status === 'en_attente'
+            && !(extra.stripe_session_id === session.id && extra.welcome_pending)) {
             const changed = await service.updateDemandeCard(meta.demande_id, session);
+            // Carte refusée à la validation puis remplacée : l'admin est prévenu tout de suite (avant : rien pendant 2 jours,
+            // alors que le client lisait « nous validerons ensuite votre dossier »).
+            if (changed && extra.card_declined_at) {
+                try {
+                    await send({
+                        type: 'admin_card_replaced',
+                        email: String(demande.email || meta.email || '').trim().toLowerCase(),
+                        nom: String(demande.clientName || meta.clientName || '').replace(/\s*-?\s*📞.*$/, '').trim(),
+                        company: demande.company || '',
+                    });
+                } catch (err) {
+                    console.error('[fulfillment] alerte admin « carte remplacée » non envoyée:', err?.message || err);
+                }
+            }
             return { kind: 'demande', ok: true, firstTime: false, cardUpdated: changed, demandeId: meta.demande_id };
         }
         const firstTime = await service.confirmDemandePayment(meta.demande_id, session.id, customerId, { session });

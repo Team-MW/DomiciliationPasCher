@@ -213,10 +213,11 @@ export async function logEmail(conn, entry) {
 /**
  * Envoi au gabarit de la marque + journalisation dans email_logs (historique visible dans la fiche admin).
  * Relance l'erreur SMTP après l'avoir journalisée.
+ * `attachments` (format nodemailer) n'est transmis que s'il est non vide ; son contenu n'est jamais journalisé.
  */
 export async function sendBrandedMail(transporter, {
     conn, from, to, subject, text, html, type, replyTo = CONTACT_EMAIL, unsubscribeUrl, preheader, clientEmail, source,
-    noReply = isNoReplyType(type),
+    noReply = isNoReplyType(type), attachments,
 }) {
     const headers = {
         'X-Entity-Ref-ID': `${type || 'generic'}-${Date.now()}`,
@@ -226,16 +227,18 @@ export async function sendBrandedMail(transporter, {
         headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
     }
     const plainText = text || htmlToText(html);
+    const message = {
+        from: brandedFrom(from, { noReply }),
+        to,
+        subject,
+        text: `${plainText}${textFooter(unsubscribeUrl)}`,
+        html: wrapEmail(html, { unsubscribeUrl, preheader }),
+        replyTo,
+        headers,
+    };
+    if (Array.isArray(attachments) && attachments.length > 0) message.attachments = attachments;
     try {
-        const info = await transporter.sendMail({
-            from: brandedFrom(from, { noReply }),
-            to,
-            subject,
-            text: `${plainText}${textFooter(unsubscribeUrl)}`,
-            html: wrapEmail(html, { unsubscribeUrl, preheader }),
-            replyTo,
-            headers,
-        });
+        const info = await transporter.sendMail(message);
         await logEmail(conn, { to, clientEmail, type, subject, status: 'sent', bodyText: plainText, source, messageId: info?.messageId });
         return info;
     } catch (err) {

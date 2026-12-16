@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icons } from './Icons';
 import { useTranslation } from '../../../i18n/LanguageContext';
-import { PLAN_CATALOG, resolvePlanId, clientPlanPricing } from '../../../data/plans.js';
+import { PLAN_CATALOG, clientPlanPricing, annualHt } from '../../../data/plans.js';
 import { parseExtraInfo } from '../../../utils/contractLegalFields';
 import { nextRenewalIso } from '../../../../shared/renewal.js';
 import { appConfirm } from '../../../components/AppDialog/dialogApi';
+import { firstPaymentPending } from '../../../../shared/dossierGate.js';
+import { isCardSavedOnly } from '../../../../shared/signupPayment.js';
 
 const PLAN_I18N_KEY = {
     essentiel: 'essential',
@@ -28,16 +30,33 @@ export default function Abonnement({ clientData, setActiveTab, setClientData }) 
     const plan = PLAN_CATALOG[currentPlanId]?.name || 'Essentiel';
     const status = clientData?.status || 'actif';
     // Inscription payée mais pas encore validée : pas encore de dossier client → pas de changement de formule.
+    const subExtra = parseExtraInfo(clientData?.extra_info);
+    // 1er paiement pas encore encaissé (même règle que le contrat et « Moyen de paiement ») : un règlement par virement saisi
+    // par l'admin compte comme payé.
+    const firstPaymentDue = firstPaymentPending(subExtra);
     const canSwitch = Boolean(clientData?.id && clientData?.email && !clientData?.isTemporary
-        && !['echec_paiement', 'impayé', 'en_attente_validation'].includes(status));
+        && !['echec_paiement', 'impayé', 'en_attente_validation'].includes(status)
+        // Pas encore d'abonnement Stripe (dossier créé par l'admin, 1er paiement non fait) : rien à modifier.
+        && !firstPaymentDue);
     let sinceDate = clientData?.since || 'Non spécifié';
+    // Inscription « carte d'abord » pas encore validée : aucune date d'échéance à annoncer, le 1er prélèvement a lieu le
+    // jour de la validation (la date d'inscription n'est pas la date de souscription).
+    const pendingFirstPayment = (status === 'en_attente_validation' || Boolean(clientData?.isTemporary)) && isCardSavedOnly(subExtra);
+    // Dossier déjà validé dont le 1er paiement reste à régler (dossier admin, ou banque qui demande une confirmation).
+    const validatedAwaitingPayment = !pendingFirstPayment && firstPaymentDue;
     // Échéance calculée depuis la souscription et la fréquence : la colonne `renewal` de la base vaut la date de souscription.
-    const renewalIso = nextRenewalIso(clientData?.since, parseExtraInfo(clientData?.extra_info)?.frequence);
-    const renewalDate = renewalIso
-        ? new Date(`${renewalIso}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' })
-        : t('espaceClient.subscription.autoRenew');
+    const renewalIso = pendingFirstPayment || validatedAwaitingPayment ? null : nextRenewalIso(clientData?.since, subExtra?.frequence);
+    const renewalDate = pendingFirstPayment
+        ? t('espaceClient.subscription.pendingNext')
+        : validatedAwaitingPayment
+            ? t('espaceClient.subscription.awaitingPaymentNext')
+            : renewalIso
+            ? new Date(`${renewalIso}T12:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' })
+            : t('espaceClient.subscription.autoRenew');
 
-    if (sinceDate !== 'Non spécifié') {
+    if (pendingFirstPayment) {
+        sinceDate = t('espaceClient.subscription.pendingSince');
+    } else if (sinceDate !== 'Non spécifié') {
         const parsedDate = new Date(/^\d{4}-\d{2}-\d{2}$/.test(sinceDate) ? `${sinceDate}T12:00:00` : sinceDate);
         if (!isNaN(parsedDate.getTime())) {
             sinceDate = parsedDate.toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' });
@@ -59,7 +78,10 @@ export default function Abonnement({ clientData, setActiveTab, setClientData }) 
             price: clientExtra?.frequence === 'annuel' ? `${euro(pricing.annualHt)} €` : `${euro(pricing.ht)} €`,
             period: clientExtra?.frequence === 'annuel' ? t('espaceClient.subscription.periodYearHt') : t('espaceClient.subscription.periodMonthHt'),
             badge: copy?.badge || '',
-            features: Array.isArray(copy?.features) ? copy.features : [],
+            // Ancienne grille : ses vrais droits (numérisation sans quota, pas de réexpédition en Essentiel…), pas ceux de la nouvelle.
+            features: pricing.legacy && Array.isArray(copy?.legacyFeatures)
+                ? copy.legacyFeatures
+                : (Array.isArray(copy?.features) ? copy.features : []),
         };
     };
 
@@ -75,13 +97,26 @@ export default function Abonnement({ clientData, setActiveTab, setClientData }) 
         }
     }
 
+    // Prix affiché sur chaque carte = prix réellement facturé après le changement : un client annuel reste annuel
+    // (change-plan garde l'intervalle Stripe), au tarif actuel ; la formule en cours garde son propre prix.
+    const isAnnualClient = clientExtra?.frequence === 'annuel';
+    const cardPrice = (planId) => {
+        const isCurrent = planId === currentPlanId;
+        const ht = isCurrent ? clientPlanPricing(planId, clientExtra).ht : PLAN_CATALOG[planId].ht;
+        const yearly = isCurrent ? clientPlanPricing(planId, clientExtra).annualHt : annualHt(PLAN_CATALOG[planId].ht);
+        return isAnnualClient
+            ? { amount: yearly, period: t('espaceClient.subscription.periodYearHt') }
+            : { amount: ht, period: t('espaceClient.subscription.periodMonthHt') };
+    };
+
     const handleSwitch = async (planId) => {
         if (!canSwitch || switchingId || planId === currentPlanId) return;
         const catalog = PLAN_CATALOG[planId];
+        const target = cardPrice(planId);
         const ok = await appConfirm(
             t('espaceClient.subscription.confirmSwitch')
                 .replace('{plan}', catalog.name)
-                .replace('{price}', String(catalog.ht)),
+                .replace('{price}', `${euro(target.amount)} € ${target.period}`),
             {
                 title: t('espaceClient.subscription.confirmTitle'),
                 confirmText: t('espaceClient.subscription.confirmOk'),
@@ -131,6 +166,7 @@ export default function Abonnement({ clientData, setActiveTab, setClientData }) 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
             {Object.values(PLAN_CATALOG).map((catalog) => {
                 const copy = t(`espaceClient.subscription.${PLAN_I18N_KEY[catalog.id]}`);
+                const shown = cardPrice(catalog.id);
                 const isCurrent = catalog.id === currentPlanId;
                 const busy = switchingId === catalog.id;
                 return (
@@ -158,9 +194,9 @@ export default function Abonnement({ clientData, setActiveTab, setClientData }) 
                             )}
                         </div>
                         <div>
-                            <span style={{ fontSize: '22px', fontWeight: 900, color: '#0f172a' }}>{euro(isCurrent && clientExtra?.frequence === 'annuel' ? clientPlanPricing(catalog.id, clientExtra).annualHt : (isCurrent ? clientPlanPricing(catalog.id, clientExtra).ht : catalog.ht))} €</span>
+                            <span style={{ fontSize: '22px', fontWeight: 900, color: '#0f172a' }}>{euro(shown.amount)} €</span>
                             <span style={{ fontSize: '13px', color: 'var(--ec-text-sub)', fontWeight: 600, marginLeft: '4px' }}>
-                                {isCurrent && clientExtra?.frequence === 'annuel' ? t('espaceClient.subscription.periodYearHt') : t('espaceClient.subscription.periodMonthHt')}
+                                {shown.period}
                             </span>
                         </div>
                         <button
@@ -242,8 +278,8 @@ export default function Abonnement({ clientData, setActiveTab, setClientData }) 
                                 <strong style={{ color: 'var(--ec-text-main)' }}>{sinceDate}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px' }}>
-                                <span style={{ color: 'var(--ec-text-sub)' }}>{t('espaceClient.subscription.next')}</span>
-                                <strong style={{ color: 'var(--ec-text-main)' }}>{renewalDate}</strong>
+                                <span style={{ color: 'var(--ec-text-sub)', whiteSpace: 'nowrap', marginRight: '12px' }}>{t('espaceClient.subscription.next')}</span>
+                                <strong style={{ color: 'var(--ec-text-main)', textAlign: 'right' }}>{renewalDate}</strong>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px' }}>
                                 <span style={{ color: 'var(--ec-text-sub)' }}>{t('espaceClient.subscription.commitment')}</span>
@@ -286,7 +322,7 @@ export default function Abonnement({ clientData, setActiveTab, setClientData }) 
                     {t('espaceClient.subscription.chooseTitle')}
                 </h3>
                 <p style={{ fontSize: '14px', color: 'var(--ec-text-sub)', margin: '0 0 16px 0' }}>
-                    {canSwitch ? t('espaceClient.subscription.chooseHint') : t('espaceClient.subscription.pendingHint')}
+                    {canSwitch ? t('espaceClient.subscription.chooseHint') : t(validatedAwaitingPayment ? 'espaceClient.subscription.awaitingPaymentHint' : 'espaceClient.subscription.pendingHint')}
                 </p>
                 {feedback && (
                     <div style={{
@@ -318,7 +354,7 @@ export default function Abonnement({ clientData, setActiveTab, setClientData }) 
                             <div>
                                 <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>{t('espaceClient.subscription.chooseTitle')}</h3>
                                 <p style={{ margin: '8px 0 0', fontSize: '14px', color: '#64748b' }}>
-                                    {canSwitch ? t('espaceClient.subscription.chooseHint') : t('espaceClient.subscription.pendingHint')}
+                                    {canSwitch ? t('espaceClient.subscription.chooseHint') : t(validatedAwaitingPayment ? 'espaceClient.subscription.awaitingPaymentHint' : 'espaceClient.subscription.pendingHint')}
                                 </p>
                             </div>
                             <button

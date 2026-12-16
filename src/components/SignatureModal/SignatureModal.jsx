@@ -4,7 +4,13 @@ import { createPortal } from 'react-dom';
 import { appAlert } from '../AppDialog/dialogApi';
 import { useTranslation } from '../../i18n/LanguageContext';
 
-export default function SignatureModal({ clientData, onClose, onSigned }) {
+/**
+ * @param {() => (void|Promise<void>)} [onRead] ouvre le document à signer (lien « Lire mon contrat »)
+ * @param {string} [readLabel] texte du lien de lecture
+ * @param {string} [acceptLabel] si présent : case obligatoire « J'ai lu et j'accepte… » ; « Valider » reste grisé tant qu'elle
+ *   n'est pas cochée, et l'acceptation est transmise à onSigned (la date et l'heure sont posées par le serveur)
+ */
+export default function SignatureModal({ clientData, onClose, onSigned, onRead = null, readLabel = '', acceptLabel = '', subtitleKey = 'espaceClient.docs.signModalSubtitle', consentKey = 'espaceClient.docs.signConsent' }) {
     const { t } = useTranslation();
     const canvasRef = useRef(null);
     const [isDrawing, setIsDrawing] = useState(false);
@@ -13,6 +19,10 @@ export default function SignatureModal({ clientData, onClose, onSigned }) {
     const [mode, setMode] = useState('draw'); // 'draw' | 'type'
     const [typedName, setTypedName] = useState('');
     const [lastPos, setLastPos] = useState({ x: 0, y: 0 });
+    const [accepted, setAccepted] = useState(false);
+    const [reading, setReading] = useState(false);
+    const needsAcceptance = Boolean(acceptLabel);
+    const canValidate = hasSignature && !isSaving && (!needsAcceptance || accepted);
 
     const clientName = (() => {
         try {
@@ -101,12 +111,12 @@ export default function SignatureModal({ clientData, onClose, onSigned }) {
     };
 
     const handleValidate = async () => {
-        if (!hasSignature) return;
+        if (!hasSignature || (needsAcceptance && !accepted)) return;
         setIsSaving(true);
         try {
             const canvas = canvasRef.current;
             const dataUrl = canvas.toDataURL('image/png');
-            await onSigned(dataUrl);
+            await onSigned(dataUrl, { accepted: needsAcceptance ? accepted : undefined });
         } catch (err) {
             console.error('Erreur signature:', err);
             appAlert(t('espaceClient.docs.signSaveError'));
@@ -129,14 +139,14 @@ export default function SignatureModal({ clientData, onClose, onSigned }) {
                         </div>
                         <div>
                             <h2 style={{ margin: 0, fontSize: '18px', fontWeight: '700', color: '#0F172A' }}>{t('espaceClient.docs.signModalTitle')}</h2>
-                            <p style={{ margin: '2px 0 0', fontSize: '13px', color: '#64748B' }}>{t('espaceClient.docs.signModalSubtitle').replace('{name}', clientData?.company || clientName)}</p>
+                            <p style={{ margin: '2px 0 0', fontSize: '13px', color: '#64748B' }}>{t(subtitleKey).replace('{name}', clientData?.company || clientName)}</p>
                         </div>
                     </div>
                     <button onClick={onClose} style={{ background: 'transparent', border: 'none', fontSize: '20px', color: '#94A3B8', cursor: 'pointer', padding: '4px' }}>✕</button>
                 </div>
 
                 <p style={{ fontSize: '14px', color: '#64748B', marginBottom: '24px', lineHeight: 1.5 }}>
-                    {t('espaceClient.docs.signConsent')}
+                    {t(consentKey)}
                 </p>
 
                 {/* Mode selector */}
@@ -200,6 +210,25 @@ export default function SignatureModal({ clientData, onClose, onSigned }) {
                     />
                 )}
 
+                {/* Lecture du document et acceptation explicite (contrat) */}
+                {onRead && (
+                    <button
+                        type="button"
+                        data-testid="sign-read-document"
+                        disabled={reading}
+                        onClick={async () => { setReading(true); try { await onRead(); } finally { setReading(false); } }}
+                        style={{ width: '100%', padding: '11px', borderRadius: '10px', border: '1px solid #BFDBFE', background: '#EFF6FF', color: '#1D4ED8', fontWeight: 600, fontSize: '14px', cursor: reading ? 'wait' : 'pointer', marginBottom: '14px' }}
+                    >
+                        {readLabel}
+                    </button>
+                )}
+                {needsAcceptance && (
+                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', fontSize: '13.5px', color: '#0F172A', lineHeight: 1.5, marginBottom: '18px', cursor: 'pointer' }}>
+                        <input type="checkbox" data-testid="sign-accept" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} style={{ marginTop: '3px', width: '16px', height: '16px', flexShrink: 0 }} />
+                        <span>{acceptLabel}</span>
+                    </label>
+                )}
+
                 {/* Actions */}
                 <div style={{ display: 'flex', gap: '12px' }}>
                     <button onClick={clearCanvas} style={{
@@ -211,11 +240,11 @@ export default function SignatureModal({ clientData, onClose, onSigned }) {
                     </button>
                     <button
                         onClick={handleValidate}
-                        disabled={!hasSignature || isSaving}
+                        disabled={!canValidate}
                         style={{
                             flex: 1, padding: '12px', borderRadius: '10px', border: 'none',
-                            background: hasSignature && !isSaving ? '#3B82F6' : '#94A3B8',
-                            color: '#FFFFFF', fontWeight: 600, fontSize: '14px', cursor: hasSignature && !isSaving ? 'pointer' : 'not-allowed',
+                            background: canValidate ? '#3B82F6' : '#94A3B8',
+                            color: '#FFFFFF', fontWeight: 600, fontSize: '14px', cursor: canValidate ? 'pointer' : 'not-allowed',
                             display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
                             transition: 'background 0.2s'
                         }}

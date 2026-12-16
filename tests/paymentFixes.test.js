@@ -95,6 +95,24 @@ describe('Bienvenue : un envoi raté est retenté, jamais perdu', () => {
         expect(okSend).toHaveBeenCalledTimes(1);
         expect(current().welcome_pending).toBeUndefined();
     });
+
+    it('inscription « carte d’abord » (session setup) : le rejeu de la même session renvoie aussi le bienvenue raté', async () => {
+        const { conn, current } = makeConn({ frequence: 'mensuel' });
+        const setup = { ...session, mode: 'setup', payment_status: 'no_payment_required', setup_intent: 'seti_1' };
+        await fulfillCheckoutSession(setup, { conn, baseUrl: 'https://s', sendEmail: vi.fn(async () => { throw new Error('smtp down'); }) });
+        expect(current()).toMatchObject({ payment_status: 'card_saved', welcome_pending: true });
+
+        const okSend = vi.fn(async () => {});
+        await fulfillCheckoutSession(setup, { conn, baseUrl: 'https://s', sendEmail: okSend });
+        expect(okSend).toHaveBeenCalledTimes(1);
+        expect(okSend.mock.calls[0][0]).toMatchObject({ cardSaved: true });
+        expect(current().welcome_pending).toBeUndefined();
+
+        // Troisième passage (bienvenue déjà parti) : aucun nouvel email.
+        const again = vi.fn(async () => {});
+        await fulfillCheckoutSession(setup, { conn, baseUrl: 'https://s', sendEmail: again });
+        expect(again).not.toHaveBeenCalled();
+    });
 });
 
 describe('Dossier créé par l’admin : le webhook rattrape un paiement dont le client n’est pas revenu', () => {

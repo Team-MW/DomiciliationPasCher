@@ -78,11 +78,16 @@ describe('Meeting (espace client)', () => {
         vi.unstubAllGlobals();
     });
 
-    it('refuse de payer sans date', async () => {
+    it('sans date : « Payer et réserver » est inactif (audit 3.4), rien n’est lancé ; « Espace Coworking » n’est plus proposé', async () => {
         render(<Meeting clientData={client} setActiveTab={vi.fn()} />);
-        fireEvent.click(screen.getByRole('button', { name: /Payer/ }));
-        expect(await screen.findByText(/Veuillez choisir une date/)).toBeInTheDocument();
+        const pay = screen.getByRole('button', { name: /Payer/ });
+        expect(pay).toBeDisabled();
+        expect(pay).toHaveAttribute('title', expect.stringMatching(/Veuillez choisir une date/));
+        fireEvent.click(pay);
         expect(handleCheckout).not.toHaveBeenCalled();
+        expect(screen.queryByRole('option', { name: /Coworking/ })).toBeNull();
+        fireEvent.change(screen.getByLabelText('Date souhaitée'), { target: { value: FUTURE_DATE } });
+        expect(screen.getByRole('button', { name: /Payer/ })).not.toBeDisabled();
     });
 
     it('lance Stripe one_time avec le tarif salle demi-journée et mémorise la ville', async () => {

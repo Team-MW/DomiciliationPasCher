@@ -1,5 +1,7 @@
+import { sqlUtcToIso } from '../shared/sqlDates.js';
 import { getDbConn } from './_db.js';
 import { requireUser, getOwnership, sendServerError } from './_auth.js';
+import { getFirmaConfig } from './_firma.js';
 
 /**
  * Journal probant de signature électronique (horodatage + IP).
@@ -27,6 +29,11 @@ export default async function handler(req, res) {
         if (!user.isAdmin) {
             const ownership = await getOwnership(conn, user);
             if (!ownership.ids.has(String(clientId))) return res.status(403).json({ error: 'Accès refusé' });
+            // Signature Firma active : le contrat ne se signe plus dans le navigateur (api/update-client-extra.js le refuse) ;
+            // aucune preuve orpheline n'est écrite pour une signature qui ne sera jamais enregistrée.
+            if (String(contractRef) === 'contrat_domiciliation' && getFirmaConfig().available) {
+                return res.status(409).json({ error: 'La signature du contrat se fait désormais dans la fenêtre de signature sécurisée. Rechargez la page.', code: 'FIRMA_REQUIRED' });
+            }
         }
 
         // Nom réel de la fiche plutôt que le libellé générique « Client » envoyé par le front.
@@ -48,7 +55,8 @@ export default async function handler(req, res) {
         );
 
         const selectResult = await conn.execute('SELECT signed_at FROM signature_logs WHERE id = ?', [result.insertId]);
-        const signedAt = selectResult.rows?.[0]?.signed_at || new Date().toISOString();
+        // Heure UTC explicite (la base renvoie un DATETIME sans fuseau).
+        const signedAt = sqlUtcToIso(selectResult.rows?.[0]?.signed_at);
 
         return res.status(200).json({ success: true, logId: result.insertId, ipAddress, signedAt });
     } catch (error) {

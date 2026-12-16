@@ -72,7 +72,7 @@ describe('log-signature API handler', () => {
             success: true,
             logId: 101,
             ipAddress: '192.168.1.1',
-            signedAt: '2026-07-29T12:00:00Z'
+            signedAt: '2026-07-29T12:00:00.000Z' // ISO UTC normalisé (shared/sqlDates.js)
         });
     });
 

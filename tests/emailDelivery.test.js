@@ -400,7 +400,7 @@ describe('Formulaires publics : plus de relais d’emails depuis notre domaine',
     };
 
     it.each(['a@x.fr, b@y.fr', 'v@x.fr>\r\nBcc: evil@x.fr', 'a@x.fr;b@y.fr', ''])('adresse « %s » refusée, rien n’est envoyé', async (email) => {
-        const r = await publicPost({ type: 'consultation_creation', email, nom: 'X', message: 'Cliquez http://phish.example' });
+        const r = await publicPost({ type: 'contact_advisor', email, nom: 'X', message: 'Cliquez http://phish.example' });
         expect(r.statusCode).toBe(400);
         expect(sendMail).not.toHaveBeenCalled();
     });

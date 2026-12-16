@@ -14,6 +14,18 @@ export const PROCURATION_DEPOSIT_REMINDER_FIRST_DAYS = 7;
 export const PROCURATION_DEPOSIT_REMINDER_GAP_DAYS = 14;
 export const PROCURATION_DEPOSIT_REMINDER_MAX = 3;
 
+/**
+ * Marqueur posé dans procurationData à la signature depuis la mise en place de l'étape « dépôt à La Poste ».
+ * Les clients qui ont signé AVANT n'ont jamais vu cette consigne (l'email de l'époque parlait d'une démarche en ligne) :
+ * ils ne sont ni relancés ni remis « à faire » ; ils peuvent quand même cocher « déposée » s'ils le souhaitent.
+ */
+export const PROCURATION_DEPOSIT_FLOW = 'depot-la-poste';
+
+/** Vrai si le client a signé avec le nouveau parcours et n'a pas encore déclaré le dépôt au guichet. */
+export function procurationNeedsDeposit(extra = {}) {
+    return procurationStatus(extra) === 'signed' && extra?.procurationData?.flow === PROCURATION_DEPOSIT_FLOW;
+}
+
 /** 'none' (pas signée) · 'signed' (signée, à déposer à La Poste) · 'deposited' (déposée, démarche terminée). */
 export function procurationStatus(extra = {}) {
     if (!extra || !extra.procurationSigned) return 'none';
@@ -74,7 +86,8 @@ export function domiciliationDistributionAddress() {
  * SIREN/SIRET de l'inscription) ; l'adresse de distribution est toujours celle de la domiciliation.
  */
 export function defaultProcurationForm(extra = {}, clientData = {}) {
-    const known = onlyDigits(extra.siret || clientData.siret || extra.siren || '');
+    // Premier numéro exploitable (un « en cours » saisi à la main ne doit pas masquer un vrai SIRET connu ailleurs).
+    const known = [extra.siret, clientData.siret, extra.siren].map(onlyDigits).find((d) => d.length === 14 || d.length === 9) || '';
     return {
         dateNaissance: extra.dateNaissance || '',
         lieuNaissance: extra.lieuNaissance || '',
@@ -118,6 +131,7 @@ export function normalizeProcurationData(form = {}) {
         autoriteDelivrance: String(form.autoriteDelivrance ?? '').trim(),
         lieuNaissance: String(form.lieuNaissance ?? '').trim(),
         ...domiciliationDistributionAddress(),
+        flow: PROCURATION_DEPOSIT_FLOW,
     };
 }
 
@@ -127,7 +141,7 @@ export function normalizeProcurationData(form = {}) {
  * @param {(from: string|Date, to?: Date) => number} daysBetween jours calendaires (Paris) entre deux dates
  */
 export function procurationDepositReminderDue(extra = {}, now = new Date(), daysBetween) {
-    if (procurationStatus(extra) !== 'signed' || !extra.procurationSignedAt) return false;
+    if (!procurationNeedsDeposit(extra) || !extra.procurationSignedAt) return false;
     const sent = Array.isArray(extra.dpc_procuration_reminders) ? extra.dpc_procuration_reminders : [];
     if (sent.length >= PROCURATION_DEPOSIT_REMINDER_MAX) return false;
     const sinceSigned = daysBetween(extra.procurationSignedAt, now);

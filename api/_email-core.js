@@ -34,7 +34,7 @@ export const EMAIL_TYPES = Object.freeze([
     'reexpedition_sent', 'reexpedition_refused', 'souscription_lead', 'contact_advisor',
     'request_documents', 'account_created', 'admin_document_uploaded',
     'admin_payment_received', 'admin_payment_problem', 'email_verification', 'booking_decision',
-    'demande_refusee', 'card_declined',
+    'demande_refusee', 'card_declined', 'admin_card_replaced',
 ]);
 
 export function isKnownEmailType(type) {
@@ -42,7 +42,7 @@ export function isKnownEmailType(type) {
 }
 
 /** Types envoyés à la boîte interne (jamais au client). */
-export const ADMIN_INBOX_TYPES = new Set(['admin_new_message', 'admin_reexpedition', 'admin_document_uploaded', 'admin_payment_received', 'admin_payment_problem']);
+export const ADMIN_INBOX_TYPES = new Set(['admin_new_message', 'admin_reexpedition', 'admin_document_uploaded', 'admin_payment_received', 'admin_payment_problem', 'admin_card_replaced']);
 const CONTACT_INBOX_TYPES = new Set(['contact_advisor', 'souscription_lead']);
 
 const field = (label, value, fallback = '—') =>
@@ -55,7 +55,7 @@ const box = (inner) => `<div style="background:#f8fafc;padding:16px;border-radiu
  * Contenu d'un email transactionnel, sans rien envoyer (fonction pure, testable).
  * @returns {{ subject, text, html, to, replyTo, clientEmail, logType, adminCopy?: { subject, text, html, type } }}
  */
-export function buildTransactionalEmail(body = {}, { baseUrl = SITE_URL } = {}) {
+export function buildTransactionalEmail(body = {}, { baseUrl = SITE_URL, attachmentCount = 0 } = {}) {
     if (!isKnownEmailType(body.type)) {
         const err = new Error(`Type d'email inconnu : ${String(body.type).slice(0, 60)}`);
         err.statusCode = 400;
@@ -80,7 +80,7 @@ export function buildTransactionalEmail(body = {}, { baseUrl = SITE_URL } = {}) 
     } else if (type === 'payment_reminder') {
         built = buildPaymentReminderEmail({ nom, amount, payUrl: paymentLink || `${baseUrl}/app/espace-client?tab=factures` });
     } else if (type === 'post_signature') {
-        built = buildPostSignatureEmail({ nom, baseUrl });
+        built = buildPostSignatureEmail({ nom, baseUrl, withAttachment: attachmentCount > 0 });
     } else if (type === 'booking_decision') {
         built = buildBookingDecisionEmail({ nom, bookingType, bookingDate, bookingDuration, bookingStatus, baseUrl });
     } else if (type === 'new_message') {
@@ -196,6 +196,17 @@ export function buildTransactionalEmail(body = {}, { baseUrl = SITE_URL } = {}) 
                 <p><strong>${escapeHtml(nom || '—')}</strong> (${escapeHtml(email)}) a enregistré sa carte : l'abonnement Stripe est actif.</p>
                 ${emailButton(adminUrl, 'Ouvrir l’administration', '#0f172a')}`,
         };
+    } else if (type === 'admin_card_replaced') {
+        // Carte refusée à la validation puis remplacée par le client : le dossier peut être validé à nouveau tout de suite.
+        built = {
+            subject: `Carte remplacée, dossier à valider — ${company || who}`,
+            text: `${nom ? `${nom} ` : ''}(${email}) a enregistré une nouvelle carte après le refus de la précédente. Rien n'a encore été prélevé : vous pouvez valider son dossier (Demandes en attente).\n\n${adminUrl}`,
+            html: `
+                <h2 style="margin-top:0;color:#0f172a;">Carte remplacée : dossier à valider</h2>
+                <p><strong>${escapeHtml(nom || '—')}</strong> (${escapeHtml(email)}${company ? `, ${escapeHtml(company)}` : ''}) a enregistré une nouvelle carte après le refus de la précédente.</p>
+                <p>Rien n'a encore été prélevé : vous pouvez valider son dossier depuis <strong>Demandes en attente</strong>.</p>
+                ${emailButton(adminUrl, 'Ouvrir l’administration', '#0f172a')}`,
+        };
     } else if (type === 'admin_payment_problem') {
         const reasons = {
             plan_mismatch: 'la formule ou la fréquence payée ne correspond plus à la demande (demande modifiée pendant le paiement)',
@@ -219,9 +230,9 @@ export function buildTransactionalEmail(body = {}, { baseUrl = SITE_URL } = {}) 
                 ${emailButton(adminUrl, 'Ouvrir l’administration', '#0f172a')}`,
         };
     } else if (type === 'approval') {
-        built = buildApprovalEmail({ nom, baseUrl, email, amountCharged, frequence, paymentActionUrl: safeHttpUrl(paymentActionUrl) });
+        built = buildApprovalEmail({ nom, baseUrl, email, amountCharged, frequence, promoLabel: String(body.promoLabel || '').slice(0, 80), paymentActionUrl: safeHttpUrl(paymentActionUrl) });
     } else if (type === 'demande_refusee') {
-        built = buildDemandeRefusedEmail({ nom, reason: notes });
+        built = buildDemandeRefusedEmail({ nom, reason: notes, alreadyCharged: body.alreadyCharged === true });
     } else if (type === 'card_declined') {
         built = buildCardDeclinedEmail({ nom, baseUrl, reason: notes });
     } else {
@@ -264,8 +275,12 @@ export function buildTransactionalEmail(body = {}, { baseUrl = SITE_URL } = {}) 
  * Construit et envoie un email transactionnel. Utilisé par api/email.js (après contrôle
  * d'accès) et directement par le serveur (confirmation de paiement, validation de dossier).
  * Lève une erreur en cas d'échec ; `err.statusCode = 400` pour une requête invalide.
+ *
+ * `attachments` (format nodemailer) : UNIQUEMENT fourni par le serveur (contrat scellé Firma). Jamais lu dans `body` :
+ * api/email.js transmet le corps envoyé par le navigateur, qui ne doit pas pouvoir joindre un fichier.
  */
-export async function deliverEmail(body = {}, { baseUrl = SITE_URL, source } = {}) {
+export async function deliverEmail(body = {}, { baseUrl = SITE_URL, source, attachments } = {}) {
+    const files = Array.isArray(attachments) && attachments.length > 0 ? attachments : undefined;
     const smtpHost = readServerEnv('SMTP_HOST');
     const smtpPort = readServerEnv('SMTP_PORT') || 465;
     const smtpUser = readServerEnv('SMTP_USER');
@@ -283,7 +298,7 @@ export async function deliverEmail(body = {}, { baseUrl = SITE_URL, source } = {
         throw err;
     }
 
-    const mail = buildTransactionalEmail(body, { baseUrl });
+    const mail = buildTransactionalEmail(body, { baseUrl, attachmentCount: files ? files.length : 0 });
     const conn = getDbConn();
 
     if (!smtpHost || !smtpUser || !smtpPass) {
@@ -320,6 +335,7 @@ export async function deliverEmail(body = {}, { baseUrl = SITE_URL, source } = {
         text: mail.text || undefined,
         html: mail.html,
         replyTo: mail.replyTo,
+        attachments: files,
     });
 
     console.log('[email] envoyé (%s): %s', mail.logType, info.messageId);

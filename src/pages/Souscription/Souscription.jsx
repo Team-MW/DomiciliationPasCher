@@ -56,6 +56,8 @@ const STEPS = [
 const VILLES = ['Toulouse (31)'];
 const FORMES_JURIDIQUES = ['SASU', 'SAS', 'SARL', 'EURL', 'SCI', 'Auto-entrepreneur / EI', 'Association', 'Autre'];
 const TYPES_PROJET = [
+    // Audit du 10/12/2026 (T14/T17) : création possible, sans SIREN (projet de statuts) ; société existante : SIREN obligatoire.
+    { id: 'creation', icon: '🚀', label: 'Je crée ma société', desc: "Ma société n'est pas encore immatriculée" },
     { id: 'transfert', icon: '🔄', label: 'Transfert de siège', desc: "Je transfère l'adresse de ma société existante" },
     { id: 'domiciliation', icon: '📍', label: 'Domiciliation seule', desc: "J'ai déjà une société et je veux juste une adresse" },
 ];
@@ -71,6 +73,21 @@ const PLANS = Object.fromEntries(Object.entries(PLAN_CATALOG).map(([id, p]) => [
 const STORAGE_KEY = 'dpc_souscription_draft';
 const STORAGE_STEP_KEY = 'dpc_souscription_step';
 const OFFRE_TO_PLAN = { notification: 'essentiel', scan: 'scan-plus', reexpedition: 'physique' };
+/** Qualité préchoisie selon la forme juridique (audit T18) : un président de SAS n'est pas « Gérant ». Modifiable ensuite. */
+const QUALITE_PAR_FORME = {
+    SASU: 'Président', SAS: 'Président', SARL: 'Gérant', EURL: 'Gérant', SCI: 'Gérant',
+    'Auto-entrepreneur / EI': 'Auto-entrepreneur', Association: 'Président',
+};
+/** SIREN obligatoire pour une société déjà immatriculée (transfert, domiciliation seule) ; pas pour une création. */
+const sirenRequired = (d) => Boolean(d.typeProjet) && d.typeProjet !== 'creation' && d.formeJuridique !== 'Association';
+/**
+ * Nationalité écrite au contrat : « Autre (UE) » / « Hors UE » ne sont que des catégories du menu ; le client précise
+ * sa nationalité (« Italienne », « Marocaine »…) et c'est elle qui est enregistrée et imprimée.
+ */
+function resolvedNationalite(d = {}) {
+    if (!d.nationalite || d.nationalite === 'Française') return d.nationalite || 'Française';
+    return String(d.nationalitePrecise || '').trim() || d.nationalite;
+}
 
 function leadTokenFor(email) {
     const key = `dpc_lead_token_${email.toLowerCase()}`;
@@ -87,9 +104,12 @@ function leadTokenFor(email) {
 function AddressAutocomplete({ onSelectAddress, value, onChange, error }) {
     const [suggestions, setSuggestions] = useState([]);
     const [isOpen, setIsOpen] = useState(false);
+    const inputRef = useRef(null);
+    const lastQueryRef = useRef('');
 
     const fetchAddresses = async (query) => {
         onChange(query);
+        lastQueryRef.current = query;
         if (query.length < 3) {
             setSuggestions([]);
             setIsOpen(false);
@@ -98,8 +118,11 @@ function AddressAutocomplete({ onSelectAddress, value, onChange, error }) {
         try {
             const res = await fetch(`https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(query)}&limit=5`);
             const data = await res.json();
+            // Réponse d'une ancienne frappe, ou champ déjà quitté : la liste ne réapparaît pas par-dessus les champs suivants
+            // (sur mobile, le tap suivant remplaçait l'adresse par une suggestion).
+            if (lastQueryRef.current !== query) return;
             setSuggestions(data.features || []);
-            setIsOpen(true);
+            setIsOpen(typeof document !== 'undefined' && document.activeElement === inputRef.current);
         } catch (e) {
             console.error(e);
         }
@@ -119,6 +142,7 @@ function AddressAutocomplete({ onSelectAddress, value, onChange, error }) {
     return (
         <div style={{ position: 'relative' }}>
             <input 
+                ref={inputRef}
                 className={`sous-input ${error ? 'error' : ''}`}
                 value={value}
                 onChange={e => fetchAddresses(e.target.value)}
@@ -163,7 +187,7 @@ export default function Souscription() {
         nom: '', prenom: '', email: '', telephone: '',
         dateNaissance: '', lieuNaissance: '',
         // Entreprise
-        nomSociete: '', siren: '', activite: '', nationalite: 'Française', qualite: 'Gérant',
+        nomSociete: '', siren: '', activite: '', nationalite: 'Française', nationalitePrecise: '', qualite: 'Gérant',
         ...EMPTY_COMPANY_QUESTIONS,
         // Domiciliation
         ville: 'Toulouse (31)',
@@ -281,6 +305,13 @@ export default function Souscription() {
     const [loading, setLoading] = useState(false);
     // Verrou anti double paiement : un 2e clic pendant la redirection créait une 2e session Stripe.
     const payLockRef = useRef(false);
+    // Retour depuis la page Stripe avec le bouton « < » du navigateur : la page revient du cache avec le bouton bloqué sur
+    // « redirection vers Stripe… ». On le débloque (recliquer est sans risque : la même demande est réutilisée).
+    useEffect(() => {
+        const onShow = (e) => { if (e.persisted) { setLoading(false); payLockRef.current = false; } };
+        window.addEventListener('pageshow', onShow);
+        return () => window.removeEventListener('pageshow', onShow);
+    }, []);
     const [payError, setPayError] = useState('');
     const [alreadyPaid, setAlreadyPaid] = useState(false); // dossier déjà payé pour cet email (409)
     // Code promo : toutes les formules, mensuel et annuel ; la remise est celle définie dans Stripe. Vérifié par le serveur.
@@ -381,12 +412,14 @@ export default function Souscription() {
                 if (Number.isNaN(birth.getTime()) || birth > adult || birth.getFullYear() < 1900) e.dateNaissance = 'Le dirigeant doit être majeur';
             }
             if (!data.lieuNaissance.trim()) e.lieuNaissance = 'Requis';
+            if (data.nationalite && data.nationalite !== 'Française' && !String(data.nationalitePrecise || '').trim()) e.nationalitePrecise = 'Précisez votre nationalité (ex. : Italienne)';
         }
         if (stepId === 'entreprise') {
             if (!data.nomSociete.trim()) e.nomSociete = 'Requis';
             if (!data.activite.trim()) e.activite = 'Requis';
-            const sirenDigits = data.siren.replace(/\s/g, '');
-            if (sirenDigits && !/^(\d{9}|\d{14})$/.test(sirenDigits)) e.siren = 'SIREN à 9 chiffres (ou SIRET à 14 chiffres)';
+            const sirenDigits = data.typeProjet === 'creation' ? '' : data.siren.replace(/\s/g, '');
+            if (!sirenDigits && sirenRequired(data)) e.siren = 'Requis pour une société existante : 9 chiffres, en haut de votre Kbis';
+            else if (sirenDigits && !/^(\d{9}|\d{14})$/.test(sirenDigits)) e.siren = 'SIREN à 9 chiffres (ou SIRET à 14 chiffres)';
             Object.assign(e, validateCompanyQuestions(data, lang));
         }
         if (stepId === 'domiciliation') {
@@ -432,7 +465,7 @@ export default function Souscription() {
                     address: adressePerso,
                     dateNaissance: data.dateNaissance,
                     lieuNaissance: data.lieuNaissance,
-                    nationalite: data.nationalite,
+                    nationalite: resolvedNationalite(data),
                     qualite: data.qualite,
                     typeProjet: data.typeProjet,
                     formeJuridique: data.formeJuridique,
@@ -472,7 +505,7 @@ export default function Souscription() {
         setPromo({ status: 'checking' });
         try {
             const result = await checkPromoCode({ code, planId: promoPlanId, interval: data.frequence === 'annuel' ? 'year' : 'month', email: data.email });
-            setPromo(result.valid ? { status: 'valid', code: result.code, label: result.label, percentOff: result.percentOff, amountOffCents: result.amountOffCents, key: promoKey } : { status: 'invalid', message: result.message, key: promoKey });
+            setPromo(result.valid ? { status: 'valid', code: result.code, label: result.label, percentOff: result.percentOff, amountOffCents: result.amountOffCents, firstMonthOnly: result.firstMonthOnly === true, key: promoKey } : { status: 'invalid', message: result.message, key: promoKey });
         } catch (err) {
             setPromo({ status: 'invalid', message: err.message });
         }
@@ -518,7 +551,8 @@ export default function Souscription() {
     const getTTC = () => planAmountTtc(currentPlan.ht, data.frequence === 'annuel' ? 'year' : 'month');
     /** Montant TTC du 1er prélèvement une fois le code appliqué (null si la remise n'est pas chiffrable ici). */
     const discountedFirstPayment = () => {
-        if (!promoApplied) return null;
+        // Code valable plusieurs mois ou à vie : « 1er paiement X, puis Y » serait faux (les mois suivants sont aussi remisés).
+        if (!promoApplied || promoApplied.firstMonthOnly === false) return null;
         const ttc = getTTC();
         if (Number.isFinite(promoApplied.percentOff)) return Math.max(0, Math.round(ttc * (100 - promoApplied.percentOff)) / 100);
         if (Number.isFinite(promoApplied.amountOffCents)) return Math.max(0, Math.round(ttc * 100 - promoApplied.amountOffCents) / 100);
@@ -662,7 +696,11 @@ export default function Souscription() {
                                         <button
                                             key={f}
                                             className={`forme-btn ${data.formeJuridique === f ? 'selected' : ''}`}
-                                            onClick={() => set('formeJuridique', f)}
+                                            onClick={() => {
+                                                set('formeJuridique', f);
+                                                // Qualité préchoisie tant que le client ne l'a pas changée lui-même.
+                                                if (!data.qualiteManuelle && QUALITE_PAR_FORME[f]) setData(d => ({ ...d, qualite: QUALITE_PAR_FORME[f] }));
+                                            }}
                                         >
                                             {f}
                                         </button>
@@ -728,9 +766,16 @@ export default function Souscription() {
                                         <option>Hors UE</option>
                                     </select>
                                 </div>
+                                {data.nationalite !== 'Française' && (
+                                    <div className="sous-field">
+                                        <label className="sous-label">Précisez votre nationalité *</label>
+                                        <input className={`sous-input ${errors.nationalitePrecise ? 'error' : ''}`} placeholder="Ex. : Italienne, Marocaine…" value={data.nationalitePrecise || ''} onChange={e => set('nationalitePrecise', e.target.value)} maxLength={60} />
+                                        {errors.nationalitePrecise ? <div className="field-error">{errors.nationalitePrecise}</div> : <div className="field-hint">Elle figurera telle quelle dans votre contrat de domiciliation.</div>}
+                                    </div>
+                                )}
                                 <div className="sous-field">
                                     <label className="sous-label">Qualité *</label>
-                                    <select className="sous-input" value={data.qualite} onChange={e => set('qualite', e.target.value)}>
+                                    <select className="sous-input" value={data.qualite} onChange={e => { set('qualite', e.target.value); setData(d => ({ ...d, qualiteManuelle: true })); }}>
                                         <option>Gérant</option>
                                         <option>Président</option>
                                         <option>Auto-entrepreneur</option>
@@ -784,7 +829,7 @@ export default function Souscription() {
                             <div className="sous-form-grid">
                                 <div className="sous-field sous-field-full">
                                     <label className="sous-label">
-                                        {data.typeProjet === 'creation' ? 'Nom envisagé pour la société' : 'Nom de la société *'}
+                                        {data.typeProjet === 'creation' ? 'Nom envisagé pour la société *' : 'Nom de la société *'}
                                     </label>
                                     <input
                                         className={`sous-input ${errors.nomSociete ? 'error' : ''}`}
@@ -797,7 +842,7 @@ export default function Souscription() {
 
                                 {data.typeProjet !== 'creation' && (
                                     <div className="sous-field">
-                                        <label className="sous-label">Numéro SIREN</label>
+                                        <label className="sous-label">Numéro SIREN{sirenRequired(data) ? ' *' : ''}</label>
                                         <input className={`sous-input ${errors.siren ? 'error' : ''}`} inputMode="numeric" placeholder="123 456 789" maxLength={17} value={data.siren} onChange={e => set('siren', e.target.value)} />
                                         {errors.siren
                                             ? <div className="field-error">{errors.siren}</div>
@@ -1271,7 +1316,7 @@ export default function Souscription() {
                                 <div className="recap-card">
                                     <h3>Entreprise <button type="button" className="rc-edit" onClick={() => goToStep('entreprise')}>Modifier</button></h3>
                                     <div className="rc-row"><span>Nom</span><strong>{data.nomSociete || '—'}</strong></div>
-                                    <div className="rc-row"><span>SIREN</span><strong>{data.siren || '—'}</strong></div>
+                                    <div className="rc-row"><span>SIREN</span><strong>{data.typeProjet === 'creation' ? 'En cours d’immatriculation' : (data.siren || '—')}</strong></div>
                                     <div className="rc-row"><span>Activité</span><strong>{data.activite || '—'}</strong></div>
                                     {(() => { const cq = summarizeCompanyQuestions(data, { lang, homeAddress: homeAddressOneLine }); return (<>
                                         <div className="rc-row"><span>{CQL.recapAccounting}</span><strong>{cq.accounting || '—'}</strong></div>
@@ -1344,7 +1389,11 @@ export default function Souscription() {
                             </p>
 
                             <p className="sous-commitment-note" data-testid="no-charge-note" style={{ fontWeight: 600 }}>
-                                Aucun prélèvement aujourd’hui : {prixTotalTTC()} seront prélevés uniquement à la validation de votre dossier. Dossier refusé : rien n’est débité.
+                                Aucun prélèvement aujourd’hui. {promoApplied && promoApplied.firstMonthOnly === false
+                                    ? `Tarif : ${prixTotalTTC()}, avec votre code promo « ${promoApplied.label} ». Premier paiement prélevé uniquement à la validation de votre dossier.`
+                                    : promoApplied && discountedFirstPayment() === 0
+                                    ? `Avec votre code promo, ${data.frequence === 'annuel' ? 'la 1re année est offerte' : 'le 1er mois est offert'} dès la validation de votre dossier, puis ${prixTotalTTC()}.`
+                                    : `${promoApplied && discountedFirstPayment() !== null ? `Premier paiement de ${money(discountedFirstPayment())} (code promo appliqué), puis ${prixTotalTTC()}` : `Premier paiement : ${prixTotalTTC()}`}, prélevé uniquement à la validation de votre dossier.`} Dossier refusé : rien n’est débité.
                             </p>
 
                             <div style={{ marginTop: '2.5rem' }}>
@@ -1354,6 +1403,26 @@ export default function Souscription() {
                                     onClick={async () => {
                                         if (payLockRef.current) return;
                                         setPayError('');
+                                        // Code tapé mais pas « Appliqué » (ou encore en vérification) : il aurait été ignoré sans prévenir.
+                                        if (promoInput.trim() && !promoApplied) {
+                                            setPayError(promoView.status === 'checking'
+                                                ? 'Vérification du code promo en cours, patientez une seconde.'
+                                                : 'Cliquez sur « Appliquer » pour valider votre code promo, ou effacez-le pour continuer sans code.');
+                                            return;
+                                        }
+                                        // Brouillon restauré (lien « Reprendre mon inscription », inscription commencée avant une nouvelle
+                                        // règle) : on revérifie chaque étape ; la 1re étape fautive est rouverte avec ses erreurs.
+                                        for (const id of ['projet', 'coordonnees', 'entreprise', 'domiciliation']) {
+                                            const stepErrs = stepErrors(id, data);
+                                            if (Object.keys(stepErrs).length > 0 && CURRENT_STEPS.some((st) => st.id === id)) {
+                                                goToStep(id);
+                                                setErrors(stepErrs);
+                                                requestAnimationFrame(() => {
+                                                    document.querySelector('.sous-step .field-error')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                                });
+                                                return;
+                                            }
+                                        }
                                         // Filet de sécurité : jamais de dossier créé sans les 3 justificatifs.
                                         const docErrors = missingDocumentErrors(data);
                                         if (Object.keys(docErrors).length > 0) {
@@ -1378,6 +1447,10 @@ export default function Souscription() {
                                                     return res.secure_url;
                                                 } catch (err) {
                                                     console.error(`Téléversement ${label} :`, err);
+                                                    // La vraie cause : un document trop long ou illisible ne se règle pas en vérifiant sa connexion.
+                                                    if (err?.name === 'PdfConversionError' || /trop|too large|file size|size/i.test(String(err?.message || ''))) {
+                                                        throw new Error(`Votre ${label} n'a pas pu être préparé (fichier trop long ou trop lourd). Envoyez-le en photo, ou en plusieurs fichiers plus courts.`);
+                                                    }
                                                     throw new Error(`Le téléversement de votre ${label} a échoué. Vérifiez votre connexion puis réessayez.`);
                                                 }
                                             };
@@ -1410,11 +1483,17 @@ export default function Souscription() {
                                                 ...(statutsUrl ? { statutsUrl } : {}),
                                                 adressePerso,
                                                 adresseComplete: adressePerso,
+                                                // Nationalité imprimée au contrat (jamais « Autre (UE) » ou « Hors UE »).
+                                                nationalite: resolvedNationalite(data),
+                                                // Création : aucun SIREN (un numéro tapé avant de changer de projet ne doit pas partir au contrat).
+                                                ...(data.typeProjet === 'creation' ? { siren: '' } : {}),
                                                 // « À mon domicile » : l'adresse personnelle est reprise telle quelle dans le dossier (R123-168).
                                                 ...(data[CQ.accountingLocation] === 'domicile' ? { [CQ.accountingAddress]: adressePerso } : {}),
                                                 date: new Date().toLocaleDateString('fr-FR')
                                             };
                                             for (const doc of [...REQUIRED_DOCUMENTS, ...OPTIONAL_DOCUMENTS]) delete finalData[doc.file];
+                                            delete finalData.qualiteManuelle;
+                                            delete finalData.nationalitePrecise;
 
                                             const demande = await adminDataService.addDemande({
                                                 clientName: `${data.prenom} ${data.nom} - 📞 ${data.telephone}`,
@@ -1488,7 +1567,7 @@ export default function Souscription() {
                                 )}
                                 <div className="stripe-badge" style={{ justifyContent: 'center', marginTop: '1rem', borderTop: 'none' }}>
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
-                                    <span>Paiement sécurisé via Stripe · SSL 256-bit</span>
+                                    <span>Carte enregistrée par Stripe · SSL 256-bit · aucun prélèvement aujourd’hui</span>
                                 </div>
                             </div>
                         </div>
@@ -1536,7 +1615,7 @@ export default function Souscription() {
                             <span>À faire maintenant</span>
                             <strong>{currentMeta.label}</strong>
                             {nextStepLabel && <em>Ensuite : {nextStepLabel}</em>}
-                            {!nextStepLabel && <em>Ensuite : votre attestation, juste après le paiement</em>}
+                            {!nextStepLabel && <em>Ensuite : votre attestation, après validation de votre dossier</em>}
                         </div>
                         <button type="button" className="sous-coach-btn" onClick={() => setCoachOpen(false)}>
                             C'est compris

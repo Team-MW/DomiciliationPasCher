@@ -9,10 +9,12 @@ import { setPreviewMode } from '../../utils/apiAuth';
 import { PRICING_GRID, PLAN_CATALOG, clientPlanPricing } from '../../../shared/plans.js';
 import { appAlert } from '../../components/AppDialog/dialogApi';
 import { isAdminEmail } from '../../utils/adminEmail';
+import { navAlerts } from './navAlerts.js';
 import './EspaceClient.css';
 
 // Components
 import Sidebar from './components/Sidebar';
+import BottomNav from './components/BottomNav';
 import AccountStateScreen from './components/AccountStateScreen';
 import EmailVerifyPanel from './components/EmailVerifyPanel';
 import Overview from './components/Overview';
@@ -74,6 +76,15 @@ export default function EspaceClient() {
         const body = document.querySelector('.ec-main');
         if (body) body.scrollTop = 0;
     }, [activeTab]);
+
+    // Audit du 10/12/2026 (3.4) : titre d'onglet « Nom de la page · Espace client » (plusieurs onglets ouverts = repérables).
+    const pageLabel = t(`espaceClient.sidebar.${SECTION_LABEL_KEY[activeTab] || 'dashboard'}`);
+    const spaceLabel = t('espaceClient.sidebar.spaceLabel');
+    useEffect(() => {
+        const previous = document.title;
+        document.title = `${pageLabel} · ${spaceLabel} — Domiciliation Pas Cher`;
+        return () => { document.title = previous; };
+    }, [pageLabel, spaceLabel]);
 
     useEffect(() => {
         let isMounted = true;
@@ -467,8 +478,9 @@ export default function EspaceClient() {
                     }}
                     mailCount={mail.filter(m => m.status === 'non lu').length}
                     unreadMsgsCount={unreadMsgsCount}
-                    hasNewDocs={hasNewDocs}
+                    hasNewDocs={hasNewDocs || navAlerts(clientData, documents).docs}
                     hasNewFactures={hasNewFactures}
+                    paymentAlert={navAlerts(clientData, documents).payment}
                     user={user}
                     clientData={clientData}
                     onLogout={handleLogout}
@@ -591,6 +603,7 @@ export default function EspaceClient() {
                         <Aide
                             clientData={clientData}
                             setActiveTab={setActiveTab}
+                            mailCount={mail.length}
                         />
                     )}
                     {activeTab === 'settings' && (
@@ -601,6 +614,16 @@ export default function EspaceClient() {
                     )}
                 </div>
             </main>
+
+            {/* Audit du 10/12/2026 (3.5) : sur mobile, barre fixe en bas — Tableau de bord, Courrier, Documents, Menu. */}
+            <BottomNav
+                activeTab={activeTab}
+                onSelect={(id) => { setActiveTab(id); setIsMobileMenuOpen(false); }}
+                onOpenMenu={() => setIsMobileMenuOpen(true)}
+                menuOpen={isMobileMenuOpen}
+                unreadMail={mail.filter((m) => m.status === 'non lu').length}
+                docsAlert={navAlerts(clientData, documents).docs}
+            />
         </div>
     );
 }

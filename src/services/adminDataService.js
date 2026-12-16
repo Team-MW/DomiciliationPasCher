@@ -26,6 +26,7 @@ export async function callDataApi(method, args = []) {
     if (!res.ok) {
         const err = new Error(data.error || `Erreur serveur (${res.status})`);
         err.status = res.status;
+        if (data.code) err.code = data.code;
         throw err;
     }
     return data.result;
@@ -43,7 +44,7 @@ const REMOTE_METHODS = [
     'getDemandes', 'getInscriptionsNonFinalisees', 'addDemande', 'getDemandeBySessionId', 'getStatsDashboard',
     'hasPendingDemandeForSession', 'checkPaymentStatus', 'traiterDemande', 'startDocumentRequest',
     'stopDocumentRequest', 'getEmailLogs', 'saveSouscriptionLead', 'getSouscriptionLeadByToken',
-    'completeSouscriptionLead', 'deleteDemande', 'refuserDemande',
+    'completeSouscriptionLead', 'deleteDemande', 'refuserDemande', 'getSignatureProof',
     // courrier
     'getMail', 'markMailAsRead', 'addClientMail', 'deleteMail', 'getClientMail',
     // documents

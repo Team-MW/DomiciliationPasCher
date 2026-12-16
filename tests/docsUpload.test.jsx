@@ -80,9 +80,11 @@ describe('Onboarding Documents Upload Flow inside Souscription', () => {
         // 3. Step 2: Entreprise
         fireEvent.change(screen.getByPlaceholderText('Ex: Ma Super SASU'), { target: { value: 'SAS Test' } });
         fireEvent.change(screen.getByPlaceholderText("Décrivez brièvement l'activité de votre entreprise…"), { target: { value: 'Consulting' } });
-        // Questions légales R123-168 : sans réponse, l'étape est bloquée.
+        // Questions légales R123-168 : sans réponse, l'étape est bloquée. Société existante : SIREN obligatoire (audit T17).
         fireEvent.click(screen.getByText('Suivant'));
         expect(screen.getByText('Choisissez une réponse')).toBeInTheDocument();
+        expect(screen.getByText(/Requis pour une société existante/)).toBeInTheDocument();
+        fireEvent.change(screen.getByPlaceholderText('123 456 789'), { target: { value: '123 456 789' } });
         fireEvent.click(screen.getByText('Chez mon expert-comptable'));
         fireEvent.change(screen.getByPlaceholderText('Ex : Cabinet Dupont Expertise'), { target: { value: 'Cabinet Test' } });
         fireEvent.change(screen.getByPlaceholderText('Numéro, rue, code postal, ville'), { target: { value: '1 rue des Comptes, 31000 Toulouse' } });

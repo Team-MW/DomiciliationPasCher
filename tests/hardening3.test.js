@@ -120,7 +120,7 @@ describe('Signature : une re-signature ignorée n’écrit rien de ce document',
         const conn = { execute: vi.fn(async (sql, params = []) => {
             if (/^SELECT id, email, extra_info FROM clients/i.test(sql)) return { rows: [{ id: 'c1', email: 'ada@x.fr', extra_info: stored.extra }] };
             if (/^SELECT id, email, extra_info FROM demandes/i.test(sql)) return { rows: [] };
-            if (/^SELECT extra_info FROM clients WHERE id/i.test(sql)) return { rows: [{ extra_info: stored.extra }] };
+            if (/^SELECT extra_info(, [a-z, ]+)? FROM clients WHERE id/i.test(sql)) return { rows: [{ extra_info: stored.extra }] };
             if (/FROM signature_logs/i.test(sql)) return { rows: [{ id: 1 }] };
             if (/^UPDATE clients SET extra_info/i.test(sql)) stored.extra = params[0];
             return { rows: [] };

@@ -20,6 +20,8 @@ const { createSqlJsConn } = await import('./helpers/sqlJsConn.js');
 
 const NOW = new Date('2026-12-13T08:00:00.000Z');
 const daysAgo = (n) => new Date(NOW.getTime() - n * 86400000).toISOString();
+/** Signée avec le parcours « dépôt à La Poste » (marqueur posé par normalizeProcurationData). */
+const NEW = { procurationData: { flow: 'depot-la-poste' } };
 
 describe('règles partagées (shared/procuration.js)', () => {
     it('statut : none → signed → deposited', () => {
@@ -50,18 +52,23 @@ describe('règles partagées (shared/procuration.js)', () => {
         // SIREN seul (9 chiffres) à l'inscription : on ne devine pas le SIRET
         expect(defaultProcurationForm({ siren: '123456789' }, {}).siret).toBe('');
         const saved = normalizeProcurationData({ ...form, siret: '123 456 789 00012', adresseVoie: 'chez moi', numeroPiece: ' X1 ' });
-        expect(saved).toMatchObject({ siret: '12345678900012', siren: '123456789', numeroPiece: 'X1', adresseVoie: '150 rue Nicolas Louis Vauquelin' });
+        expect(saved).toMatchObject({ siret: '12345678900012', siren: '123456789', numeroPiece: 'X1', adresseVoie: '150 rue Nicolas Louis Vauquelin', flow: 'depot-la-poste' });
+        // Un « en cours » saisi à la main ne masque pas un vrai SIRET connu sur la fiche
+        expect(defaultProcurationForm({ siret: 'en cours' }, { siret: '98765432100011' }).siret).toBe('98765432100011');
     });
 
     it('relance due : J+7 après la signature, puis toutes les 2 semaines, 3 au maximum, jamais une fois déposée', () => {
         const due = (extra) => procurationDepositReminderDue(extra, NOW, parisDaysBetween);
-        expect(due({ procurationSigned: true, procurationSignedAt: daysAgo(3) })).toBe(false);
-        expect(due({ procurationSigned: true, procurationSignedAt: daysAgo(7) })).toBe(true);
-        expect(due({ procurationSigned: true, procurationSignedAt: daysAgo(20), dpc_procuration_reminders: [daysAgo(10)] })).toBe(false);
-        expect(due({ procurationSigned: true, procurationSignedAt: daysAgo(30), dpc_procuration_reminders: [daysAgo(14)] })).toBe(true);
-        expect(due({ procurationSigned: true, procurationSignedAt: daysAgo(90), dpc_procuration_reminders: [daysAgo(60), daysAgo(40), daysAgo(20)] })).toBe(false);
+        expect(due({ ...NEW, procurationSigned: true, procurationSignedAt: daysAgo(3) })).toBe(false);
+        expect(due({ ...NEW, procurationSigned: true, procurationSignedAt: daysAgo(7) })).toBe(true);
+        expect(due({ ...NEW, procurationSigned: true, procurationSignedAt: daysAgo(20), dpc_procuration_reminders: [daysAgo(10)] })).toBe(false);
+        expect(due({ ...NEW, procurationSigned: true, procurationSignedAt: daysAgo(30), dpc_procuration_reminders: [daysAgo(14)] })).toBe(true);
+        expect(due({ ...NEW, procurationSigned: true, procurationSignedAt: daysAgo(90), dpc_procuration_reminders: [daysAgo(60), daysAgo(40), daysAgo(20)] })).toBe(false);
+        // Signée AVANT la mise en place du dépôt (pas de marqueur) : jamais relancée, quel que soit le délai
+        expect(due({ procurationSigned: true, procurationSignedAt: daysAgo(60) })).toBe(false);
+        expect(due({ procurationSigned: true, procurationSignedAt: daysAgo(60), procurationData: { adresseVoie: '12 rue X' } })).toBe(false);
         expect(PROCURATION_DEPOSIT_REMINDER_MAX).toBe(3);
-        expect(due({ procurationSigned: true, procurationSignedAt: daysAgo(20), procurationDepositedAt: daysAgo(1) })).toBe(false);
+        expect(due({ ...NEW, procurationSigned: true, procurationSignedAt: daysAgo(20), procurationDepositedAt: daysAgo(1) })).toBe(false);
         expect(due({ procurationSignedAt: daysAgo(20) })).toBe(false);
     });
 });
@@ -72,7 +79,7 @@ describe('API : le client coche « déposée à La Poste »', () => {
         const conn = { execute: vi.fn(async (sql, params = []) => {
             if (/^SELECT id, email, extra_info FROM clients/i.test(sql)) return { rows: [{ id: 'c1', email: 'ada@x.fr', extra_info: stored.extra }] };
             if (/^SELECT id, email, extra_info FROM demandes/i.test(sql)) return { rows: [] };
-            if (/^SELECT extra_info FROM clients WHERE id/i.test(sql)) return { rows: [{ extra_info: stored.extra }] };
+            if (/^SELECT extra_info(, [a-z, ]+)? FROM clients WHERE id/i.test(sql)) return { rows: [{ extra_info: stored.extra }] };
             if (/FROM signature_logs/i.test(sql)) return { rows: [] };
             if (/^UPDATE clients SET extra_info/i.test(sql)) stored.extra = params[0];
             return { rows: [] };
@@ -121,14 +128,15 @@ describe('cron : relance tant que la procuration n’est pas déposée', () => {
 
     it('envoie aux clients actifs signés depuis 7 jours et non déposés, une fois, journalisé ; pas aux autres', async () => {
         const conn = await setup([
-            ['due', 'due@x.fr', 'actif', { procurationSigned: true, procurationSignedAt: daysAgo(8) }],
-            ['recent', 'recent@x.fr', 'actif', { procurationSigned: true, procurationSignedAt: daysAgo(2) }],
-            ['done', 'done@x.fr', 'actif', { procurationSigned: true, procurationSignedAt: daysAgo(30), procurationDepositedAt: daysAgo(20) }],
+            ['due', 'due@x.fr', 'actif', { ...NEW, procurationSigned: true, procurationSignedAt: daysAgo(8) }],
+            ['recent', 'recent@x.fr', 'actif', { ...NEW, procurationSigned: true, procurationSignedAt: daysAgo(2) }],
+            ['done', 'done@x.fr', 'actif', { ...NEW, procurationSigned: true, procurationSignedAt: daysAgo(30), procurationDepositedAt: daysAgo(20) }],
             ['unsigned', 'unsigned@x.fr', 'actif', { contractSigned: true }],
-            ['resilie', 'resilie@x.fr', 'résilié', { procurationSigned: true, procurationSignedAt: daysAgo(30) }],
-            ['pending', 'pending@x.fr', 'actif', { procurationSigned: true, procurationSignedAt: daysAgo(30), payment_status: 'pending' }],
-            ['second', 'second@x.fr', 'actif', { procurationSigned: true, procurationSignedAt: daysAgo(40), dpc_procuration_reminders: [daysAgo(15)] }],
-            ['maxed', 'maxed@x.fr', 'actif', { procurationSigned: true, procurationSignedAt: daysAgo(90), dpc_procuration_reminders: [daysAgo(70), daysAgo(50), daysAgo(30)] }],
+            ['ancien', 'ancien@x.fr', 'actif', { procurationSigned: true, procurationSignedAt: daysAgo(120) }], // signé avant le nouveau parcours
+            ['resilie', 'resilie@x.fr', 'résilié', { ...NEW, procurationSigned: true, procurationSignedAt: daysAgo(30) }],
+            ['pending', 'pending@x.fr', 'actif', { ...NEW, procurationSigned: true, procurationSignedAt: daysAgo(30), payment_status: 'pending' }],
+            ['second', 'second@x.fr', 'actif', { ...NEW, procurationSigned: true, procurationSignedAt: daysAgo(40), dpc_procuration_reminders: [daysAgo(15)] }],
+            ['maxed', 'maxed@x.fr', 'actif', { ...NEW, procurationSigned: true, procurationSignedAt: daysAgo(90), dpc_procuration_reminders: [daysAgo(70), daysAgo(50), daysAgo(30)] }],
         ]);
         const transporter = { sendMail: vi.fn(async () => ({ messageId: 'm' })) };
         const first = await processProcurationDeposits({ conn, transporter, from: 's@x.fr', baseUrl: 'https://s', now: NOW });

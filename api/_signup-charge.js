@@ -7,8 +7,9 @@
  *    renvoie une erreur → SignupPaymentDeclined (le dossier reste en attente, rien n'est prélevé).
  *  - Clé d'idempotence par demande ET par carte : un double clic, ou une nouvelle tentative après une panne de base,
  *    ne crée jamais deux abonnements (Stripe rejoue la même réponse pendant 24 h).
- *  - Authentification bancaire exigée hors session (3-D Secure) : l'abonnement est créé « incomplet » et le client
- *    reçoit le lien Stripe de la facture pour confirmer ; les relances d'impayé existantes prennent le relais.
+ *  - Authentification bancaire exigée hors session (3-D Secure) : traitée comme un refus, le client ré-enregistre sa
+ *    carte (aucun abonnement « à confirmer », qui expirerait en laissant un client actif non payé).
+ *  - Abonnement déjà créé par un autre chemin après l'inscription (lien de paiement admin) : repris, jamais doublé.
  */
 import { PLAN_CATALOG, planAmountTtc, resolvePlanId } from '../shared/plans.js';
 
@@ -44,9 +45,21 @@ export function describeDecline(err) {
 }
 
 const isCardDecline = (err) => err?.type === 'StripeCardError'
-    || ['card_declined', 'expired_card', 'incorrect_cvc', 'incorrect_number', 'processing_error', 'insufficient_funds'].includes(err?.code || err?.raw?.code);
-const needsAction = (err) => (err?.code || err?.raw?.code) === 'subscription_payment_intent_requires_action'
-    || /requires_action|authentication/i.test(String(err?.raw?.message || err?.message || ''));
+    || ['card_declined', 'expired_card', 'incorrect_cvc', 'incorrect_number', 'processing_error', 'insufficient_funds', 'authentication_required'].includes(err?.code || err?.raw?.code);
+/** La banque exige une authentification (3-D Secure) impossible hors session : le client doit ré-enregistrer sa carte. */
+const needsAction = (err) => ['subscription_payment_intent_requires_action', 'authentication_required'].includes(err?.code || err?.raw?.code)
+    || (err?.decline_code || err?.raw?.decline_code) === 'authentication_required';
+/** Erreur Stripe due au code promo (désactivé, expiré, plafond atteint, réservé aux nouveaux clients…). */
+const isPromoError = (err) => err?.type === 'StripeInvalidRequestError'
+    && (/promotion|coupon|discount/i.test(String(err?.raw?.message || err?.message || '')) || /discounts|promotion_code/.test(String(err?.param || err?.raw?.param || '')));
+
+/** Code promo de l'inscription devenu inutilisable au moment de la validation. */
+export class SignupPromoInvalid extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'SignupPromoInvalid';
+    }
+}
 
 /** Carte enregistrée à l'inscription : SetupIntent de la session Checkout, sinon dernière carte du client Stripe. */
 export async function savedPaymentMethodId(stripe, extra = {}) {
@@ -55,7 +68,18 @@ export async function savedPaymentMethodId(stripe, extra = {}) {
         try {
             const si = await stripe.setupIntents.retrieve(extra.stripe_setup_intent_id);
             const pm = typeof si?.payment_method === 'string' ? si.payment_method : si?.payment_method?.id;
-            if (pm) return pm;
+            if (pm) {
+                // Carte retirée depuis (portail Stripe) : on prend la carte encore rattachée au client.
+                let attached = true;
+                if (typeof stripe.paymentMethods.retrieve === 'function' && extra.stripe_customer_id) {
+                    try {
+                        const pmObj = await stripe.paymentMethods.retrieve(pm);
+                        const owner = typeof pmObj?.customer === 'string' ? pmObj.customer : pmObj?.customer?.id;
+                        attached = owner === extra.stripe_customer_id;
+                    } catch { attached = false; }
+                }
+                if (attached) return pm;
+            }
         } catch (err) {
             console.warn('[signup-charge] SetupIntent illisible:', err?.message || err);
         }
@@ -111,11 +135,39 @@ export async function chargeSignupSubscription(stripe, { demandeId, email, clien
         }
     }
 
+    // Le client a pu payer entre-temps par un AUTRE chemin (lien de paiement d'un dossier créé par l'admin) : un abonnement
+    // en cours, créé APRÈS l'enregistrement de sa carte, existe déjà sur sa fiche Stripe. On le reprend au lieu d'en créer
+    // un second (double prélèvement). Un abonnement plus ancien (autre société du même client) n'est pas concerné.
+    const savedAt = Date.parse(extra.card_saved_at || '');
+    if (Number.isFinite(savedAt)) {
+        const list = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 20 });
+        const paidElsewhere = (list?.data || []).find((sub) => ['active', 'trialing'].includes(sub.status) && Number(sub.created) * 1000 >= savedAt);
+        if (paidElsewhere) {
+            const invoice = await describeInvoice(stripe, paidElsewhere.latest_invoice);
+            return {
+                kind: 'charged',
+                subscriptionId: paidElsewhere.id,
+                invoiceId: invoice?.id || null,
+                amountCents: Number.isFinite(Number(invoice?.amount_paid)) ? Number(invoice.amount_paid) : Math.round(amountTtc * 100),
+                hostedInvoiceUrl: invoice?.hosted_invoice_url || null,
+                paymentMethodId: typeof paidElsewhere.default_payment_method === 'string' ? paidElsewhere.default_payment_method : null,
+                reusedExisting: true,
+            };
+        }
+    }
+
     const paymentMethodId = await savedPaymentMethodId(stripe, extra);
     if (!paymentMethodId) throw new Error('Aucune carte enregistrée sur cette demande : le client doit en enregistrer une depuis son espace client.');
 
     const metadata = { demande_id: String(demandeId), planId: catalog.id, interval: period, email: String(email || ''), clientName: String(clientName || '').slice(0, 120) };
-    const idempotencyKey = `signup-sub-${demandeId}-${paymentMethodId}`;
+    // Clé par demande, par carte ET par tentative : Stripe rejoue pendant 24 h la réponse d'une clé, refus compris. Sans le
+    // compteur, revalider avec la même carte après un refus (client qui a réapprovisionné) rejouait l'ancien refus sans
+    // interroger la banque. Le double clic reste couvert : même tentative = même clé.
+    const attempt = Number(extra.card_decline_count) || 0;
+    // … et selon le code promo : « valider sans le code » (ou après réactivation du code) envoie d'autres paramètres, donc
+    // une autre clé (Stripe refuse de rejouer une clé avec des paramètres différents).
+    const promoPart = extra.stripe_promotion_code_id ? `-p${Number(extra.card_promo_error_count) || 0}` : '';
+    const idempotencyKey = `signup-sub-${demandeId}-${paymentMethodId}-${attempt}${promoPart}`;
     // Un abonnement Stripe exige un prix rattaché à un produit EXISTANT : `price_data.product_data` n'est accepté que par
     // Checkout, pas par subscriptions.create (vérifié dans les types du SDK le 14/12/2026). On crée donc le prix d'abord,
     // comme api/change-plan.js. Même clé d'idempotence : une nouvelle tentative réutilise le même prix.
@@ -139,22 +191,17 @@ export async function chargeSignupSubscription(stripe, { demandeId, email, clien
     try {
         subscription = await stripe.subscriptions.create(params, { idempotencyKey });
     } catch (err) {
+        // Authentification bancaire (3-D Secure) exigée : impossible sans le client. On ne crée PAS d'abonnement « à
+        // confirmer » (il expirait au bout de 23 h et laissait un client actif non payé) : même traitement qu'un refus,
+        // le client ré-enregistre sa carte depuis son espace, ce qui lui fait passer l'authentification.
         if (needsAction(err)) {
-            // Authentification 3-D Secure exigée hors session : `allow_incomplete` (prévu par Stripe pour ce cas) crée
-            // l'abonnement « incomplet » ; le client confirme le paiement sur la page de facture hébergée par Stripe.
-            subscription = await stripe.subscriptions.create({ ...params, payment_behavior: 'allow_incomplete' }, { idempotencyKey: `${idempotencyKey}-action` });
-            const invoice = await describeInvoice(stripe, subscription.latest_invoice);
-            return {
-                kind: 'requires_action',
-                subscriptionId: subscription.id,
-                invoiceId: invoice?.id || null,
-                amountCents: Number.isFinite(Number(invoice?.amount_due)) ? Number(invoice.amount_due) : Math.round(amountTtc * 100),
-                hostedInvoiceUrl: invoice?.hosted_invoice_url || null,
-                paymentMethodId,
-            };
+            throw new SignupPaymentDeclined('votre banque demande une authentification : enregistrez à nouveau votre carte', { code: 'authentication_required' });
         }
         if (isCardDecline(err)) {
             throw new SignupPaymentDeclined(describeDecline(err), { code: err?.code || err?.raw?.code, declineCode: err?.decline_code || err?.raw?.decline_code });
+        }
+        if (extra.stripe_promotion_code_id && isPromoError(err)) {
+            throw new SignupPromoInvalid(`Le code promo ${extra.code_promo || ''} n'est plus utilisable dans Stripe (désactivé, expiré ou plafond atteint). Rien n'a été prélevé.`.replace(/\s+/g, ' '));
         }
         throw err;
     }

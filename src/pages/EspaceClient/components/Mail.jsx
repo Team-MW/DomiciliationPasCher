@@ -363,7 +363,8 @@ export default function Mail({ mail = [], clientData, setActiveTab, onMailRead }
                                         style={{ width: '100%', padding: '10px 16px', borderRadius: '8px', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
                                     >
                                         <Icons.Docs style={{ width: 14, height: 14 }} />
-                                        {t('espaceClient.mail.openScan')}
+                                        {/* Audit du 10/12/2026 (3.3) : formule sans numérisation (Essentiel) → c'est la photo de l'enveloppe, pas un « scan PDF ». */}
+                                        {scanQuota === 0 ? t('espaceClient.mail.openPhoto') : t('espaceClient.mail.openScan')}
                                     </button>
                                 ) : (
                                     // Pas de scan (colis, ou formule sans numérisation) : on dit quoi faire au lieu

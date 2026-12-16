@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createSqlJsConn } from './helpers/sqlJsConn.js';
 import { createDataService } from '../api/_data-service.js';
 import { fulfillCheckoutSession, isCheckoutSessionPaid } from '../api/_checkout-fulfillment.js';
-import { releaseSavedCard, SignupPaymentDeclined, describeDecline } from '../api/_signup-charge.js';
+import { releaseSavedCard, SignupPaymentDeclined, SignupPromoInvalid, describeDecline, chargeSignupSubscription } from '../api/_signup-charge.js';
 import { processSignupDocuments } from '../api/_notifications.js';
 import { buildTransactionalEmail } from '../api/_email-core.js';
 import { cardSavedPatch, isCardSavedOnly, dueSignupDocumentReminder, SIGNUP_DOCUMENT_REMINDER_DAYS } from '../shared/signupPayment.js';
@@ -38,13 +38,12 @@ function fakeStripe({ behavior = 'paid', existingSubs = [], cards = [{ id: 'pm_c
                 const price = calls.prices.find((x) => x.id === params.items[0].price);
                 if (!price) throw Object.assign(new Error(`No such price: ${params.items[0].price}`), { type: 'StripeInvalidRequestError' });
                 stripe.lastAmount = price.params.unit_amount;
-                if (params.payment_behavior === 'error_if_incomplete') {
-                    if (state.behavior === 'declined') throw Object.assign(new Error('Your card has insufficient funds.'), { type: 'StripeCardError', code: 'card_declined', decline_code: 'insufficient_funds' });
-                    if (state.behavior === 'action') throw Object.assign(new Error('Payment for this subscription requires additional user action'), { type: 'StripeCardError', code: 'subscription_payment_intent_requires_action' });
-                    if (state.behavior === 'down') throw Object.assign(new Error('An error occurred with our connection to Stripe'), { type: 'StripeConnectionError' });
-                    return { id: 'sub_new_1', status: 'active', latest_invoice: 'in_1' };
-                }
-                return { id: 'sub_incomplete_1', status: 'incomplete', latest_invoice: 'in_action_1' };
+                if (params.payment_behavior !== 'error_if_incomplete') throw Object.assign(new Error('payment_behavior inattendu'), { type: 'StripeInvalidRequestError' });
+                if (state.behavior === 'declined') throw Object.assign(new Error('Your card has insufficient funds.'), { type: 'StripeCardError', code: 'card_declined', decline_code: 'insufficient_funds' });
+                if (state.behavior === 'action') throw Object.assign(new Error('Payment for this subscription requires additional user action'), { type: 'StripeCardError', code: 'subscription_payment_intent_requires_action' });
+                if (state.behavior === 'down') throw Object.assign(new Error('An error occurred with our connection to Stripe'), { type: 'StripeConnectionError' });
+                if (state.behavior === 'promo' && params.discounts) throw Object.assign(new Error('This promotion code is not active.'), { type: 'StripeInvalidRequestError', param: 'discounts[0][promotion_code]' });
+                return { id: 'sub_new_1', status: 'active', latest_invoice: 'in_1' };
             }),
         },
     };
@@ -96,7 +95,7 @@ describe('1. Inscription : la carte est enregistrée, RIEN n’est prélevé', (
         expect(ctx.outbox[0]).toMatchObject({ email: EMAIL, cardSaved: true });
         const mail = buildTransactionalEmail(ctx.outbox[0], { baseUrl: 'https://s' });
         expect(mail.text).toMatch(/votre carte est enregistrée et aucun montant n'a été prélevé/);
-        expect(mail.text).toMatch(/Déposez vos justificatifs/);
+        expect(mail.text).toMatch(/Complétez vos justificatifs si besoin/);
         expect(mail.text).toMatch(/Dossier refusé : rien n'est débité/);
         expect(mail.text).not.toMatch(/votre paiement est confirmé/);
         expect(mail.adminCopy.html).toMatch(/carte est enregistrée, rien n’est prélevé/);
@@ -151,11 +150,11 @@ describe('2. Validation : le 1er paiement est prélevé à ce moment-là, au bon
         // Prix Stripe créé d'abord (produit + montant + périodicité), puis abonnement sur ce prix
         expect(ctx.stripe.calls.prices).toHaveLength(1);
         expect(ctx.stripe.calls.prices[0].params).toMatchObject({ currency: 'eur', unit_amount: 2880, recurring: { interval: 'month' }, product_data: { name: 'Forfait Confort' } });
-        expect(ctx.stripe.calls.prices[0].opts.idempotencyKey).toBe(`signup-sub-${ctx.demande.id}-pm_card_1-price`);
+        expect(ctx.stripe.calls.prices[0].opts.idempotencyKey).toBe(`signup-sub-${ctx.demande.id}-pm_card_1-0-price`);
         expect(params.items).toEqual([{ price: 'price_1', quantity: 1 }]);
         expect(params.metadata).toMatchObject({ demande_id: ctx.demande.id, planId: 'scan-plus', interval: 'month', email: EMAIL });
         expect(params.discounts).toBeUndefined();
-        expect(opts.idempotencyKey).toBe(`signup-sub-${ctx.demande.id}-pm_card_1`);
+        expect(opts.idempotencyKey).toBe(`signup-sub-${ctx.demande.id}-pm_card_1-0`);
         expect(ctx.stripe.calls.setupIntents).toEqual(['seti_1']);
 
         // Résultat pour l'admin
@@ -196,7 +195,7 @@ describe('2. Validation : le 1er paiement est prélevé à ce moment-là, au bon
         expect(price.product_data.name).toBe(`Forfait ${PLAN_CATALOG[planId].name}`);
     });
 
-    it('code promo du tunnel : appliqué à l’abonnement ; l’email annonce le montant réellement payé (0 €)', async () => {
+    it('code promo du tunnel : appliqué à l’abonnement ; l’email annonce le 1er mois offert (0 € réellement payé)', async () => {
         const ctx = await signedUp({ stripe: fakeStripe({ invoiceAmount: 0 }) });
         // Code promo saisi dans le tunnel : conservé sur la demande par la session (promo_code_id)
         const row = ctx.all('SELECT id, extra_info FROM demandes')[0];
@@ -205,7 +204,9 @@ describe('2. Validation : le 1er paiement est prélevé à ce moment-là, au bon
         expect(ctx.stripe.calls.create[0].params.discounts).toEqual([{ promotion_code: 'promo_9' }]);
         expect(created.firstPayment).toMatchObject({ kind: 'charged', amount: 0 });
         const mail = buildTransactionalEmail(ctx.outbox.find((m) => m.type === 'approval'), { baseUrl: 'https://s' });
-        expect(mail.text).toMatch(/Le premier paiement de 0,00 € TTC/);
+        // 1er mois offert : jamais « 0,00 € prélevé » (constat #58), le client lit que rien n'a été prélevé.
+        expect(mail.text).toMatch(/votre premier mois est offert : rien n'a été prélevé aujourd'hui/);
+        expect(mail.text).not.toMatch(/0,00 €/);
     });
 
     it('double validation : la demande n’existe plus, aucun 2e prélèvement', async () => {
@@ -245,6 +246,7 @@ describe('3. Carte refusée ou banque à confirmer : jamais d’état bancal', (
         expect(ctx.all('SELECT status FROM demandes')[0].status).toBe('en_attente');
         const extra = await extraOf(ctx);
         expect(extra.card_declined_reason).toBe('provision insuffisante');
+        expect(extra.card_decline_count).toBe(1);
         expect(extra.card_declined_at).toBeTruthy();
         expect(extra.stripe_subscription_id).toBeUndefined();
         expect(extra.payment_status).toBe('card_saved');
@@ -272,29 +274,120 @@ describe('3. Carte refusée ou banque à confirmer : jamais d’état bancal', (
         const created = await ctx.service.traiterDemande(ctx.demande.id);
         const last = stripe.calls.create[stripe.calls.create.length - 1];
         expect(last.params.default_payment_method).toBe('pm_card_2');
-        expect(last.opts.idempotencyKey).toBe(`signup-sub-${ctx.demande.id}-pm_card_2`); // nouvelle clé : la tentative refusée n'est pas rejouée
+        expect(last.opts.idempotencyKey).toBe(`signup-sub-${ctx.demande.id}-pm_card_2-1`); // nouvelle clé : la tentative refusée n'est pas rejouée
         expect(created.firstPayment.kind).toBe('charged');
     });
 
-    it('3-D Secure exigé : abonnement créé « à confirmer », lien de paiement envoyé au client, dossier validé', async () => {
+    it('3-D Secure exigé par la banque : traité comme un refus (aucun abonnement « à confirmer »), le client ré-enregistre sa carte', async () => {
         const ctx = await signedUp({ stripe: fakeStripe({ behavior: 'action' }) });
+        await expect(ctx.service.traiterDemande(ctx.demande.id)).rejects.toThrow(/votre banque demande une authentification/);
+        expect(ctx.stripe.calls.create).toHaveLength(1); // une seule tentative, jamais d'abonnement incomplet
+        expect(ctx.all('SELECT COUNT(*) AS n FROM clients')[0].n).toBe(0);
+        expect(ctx.all('SELECT status FROM demandes')[0].status).toBe('en_attente');
+        expect(ctx.outbox.find((m) => m.type === 'card_declined').notes).toMatch(/authentification/);
+    });
+
+    it('même carte revalidée après un refus : NOUVELLE clé d’idempotence, la banque est réinterrogée', async () => {
+        const stripe = fakeStripe({ behavior: 'declined' });
+        const ctx = await signedUp({ stripe });
+        await expect(ctx.service.traiterDemande(ctx.demande.id)).rejects.toThrow(/Carte refusée/);
+        stripe.state.behavior = 'paid'; // le client a réapprovisionné son compte
         const created = await ctx.service.traiterDemande(ctx.demande.id);
-        expect(ctx.stripe.calls.create.map((c) => c.params.payment_behavior)).toEqual(['error_if_incomplete', 'allow_incomplete']);
-        expect(created.firstPayment).toMatchObject({ kind: 'requires_action', subscriptionId: 'sub_incomplete_1', amount: 28.8 });
+        expect(created.firstPayment.kind).toBe('charged');
+        const keys = stripe.calls.create.map((c) => c.opts.idempotencyKey);
+        expect(keys).toEqual([`signup-sub-${ctx.demande.id}-pm_card_1-0`, `signup-sub-${ctx.demande.id}-pm_card_1-1`]);
+    });
+
+    it('client qui a déjà payé par un autre chemin depuis son inscription (lien de paiement admin) : abonnement REPRIS, pas de 2e prélèvement', async () => {
+        const stripe = fakeStripe();
+        const ctx = await signedUp({ stripe });
+        const savedAt = Date.parse((await extraOf(ctx)).card_saved_at);
+        stripe.subscriptions.list.mockResolvedValue({ data: [
+            { id: 'sub_ancien', status: 'active', created: Math.floor(savedAt / 1000) - 86400 * 400, latest_invoice: 'in_old' }, // autre société, plus ancien : ignoré
+            { id: 'sub_lien', status: 'active', created: Math.floor(savedAt / 1000) + 3600, latest_invoice: 'in_lien' },
+        ] });
+        const created = await ctx.service.traiterDemande(ctx.demande.id);
+        expect(stripe.subscriptions.create).not.toHaveBeenCalled();
+        expect(stripe.prices.create).not.toHaveBeenCalled();
+        expect(created.firstPayment).toMatchObject({ kind: 'charged', subscriptionId: 'sub_lien' });
+        expect(JSON.parse(ctx.all('SELECT extra_info FROM clients')[0].extra_info).stripe_subscription_id).toBe('sub_lien');
+    });
+
+    it('abonnement plus ancien sur la même fiche Stripe (autre société) : un NOUVEL abonnement est bien créé', async () => {
+        const stripe = fakeStripe();
+        const ctx = await signedUp({ stripe });
+        const savedAt = Date.parse((await extraOf(ctx)).card_saved_at);
+        stripe.subscriptions.list.mockResolvedValue({ data: [{ id: 'sub_ancien', status: 'active', created: Math.floor(savedAt / 1000) - 86400 * 400 }] });
+        const created = await ctx.service.traiterDemande(ctx.demande.id);
+        expect(stripe.subscriptions.create).toHaveBeenCalledTimes(1);
+        expect(created.firstPayment.subscriptionId).toBe('sub_new_1');
+    });
+
+    it('code promo devenu inutilisable : validation bloquée avec un message clair, puis possible SANS le code (plein tarif)', async () => {
+        const stripe = fakeStripe({ behavior: 'promo' });
+        const ctx = await signedUp({ stripe });
+        const row = ctx.all('SELECT id, extra_info FROM demandes')[0];
+        await ctx.conn.execute('UPDATE demandes SET extra_info = ? WHERE id = ?', [JSON.stringify({ ...JSON.parse(row.extra_info), stripe_promotion_code_id: 'promo_9', code_promo: 'TESTADMIN1' }), row.id]);
+        const err = await ctx.service.traiterDemande(row.id).catch((e) => e);
+        expect(err.code).toBe('PROMO_INVALID_AT_VALIDATION');
+        expect(err.expose).toBe(true);
+        expect(err.message).toMatch(/code promo TESTADMIN1 n'est plus utilisable.*Rien n'a été prélevé/);
+        expect(ctx.all('SELECT COUNT(*) AS n FROM clients')[0].n).toBe(0);
+        expect(ctx.outbox.some((m) => m.type === 'card_declined')).toBe(false); // ce n'est pas la faute de la carte
+
+        const created = await ctx.service.traiterDemande(row.id, { withoutPromo: true });
+        expect(stripe.calls.create.at(-1).params.discounts).toBeUndefined();
+        // Clés d'idempotence différentes : Stripe refuse de rejouer une clé avec d'autres paramètres
+        const keys = stripe.calls.create.map((c) => c.opts.idempotencyKey);
+        expect(keys).toEqual([`signup-sub-${row.id}-pm_card_1-0-p0`, `signup-sub-${row.id}-pm_card_1-0`]);
+        expect(new Set(keys).size).toBe(keys.length);
+        expect(created.firstPayment).toMatchObject({ kind: 'charged', amount: 28.8 });
         const extra = JSON.parse(ctx.all('SELECT extra_info FROM clients')[0].extra_info);
-        expect(extra.payment_status).toBe('card_saved'); // pas encore payé : les relances d'impayé prennent le relais
-        expect(extra.paid_at).toBeUndefined();
-        expect(extra.payment_action_url).toBe('https://invoice.stripe.test/in_action_1');
-        const approval = ctx.outbox.find((m) => m.type === 'approval');
-        expect(approval.paymentActionUrl).toBe('https://invoice.stripe.test/in_action_1');
-        const built = buildTransactionalEmail(approval, { baseUrl: 'https://s' });
-        expect(built.html).toContain('Confirmer mon paiement');
-        expect(built.html).toContain('https://invoice.stripe.test/in_action_1');
+        expect(extra.code_promo).toBeUndefined();
+        expect(extra.promo_removed_at_validation).toBe('TESTADMIN1');
+        expect(new SignupPromoInvalid('x').name).toBe('SignupPromoInvalid');
+    });
+
+    it('rejeu tardif de la PREMIÈRE session après un remplacement de carte : l’ancienne carte n’est pas restaurée', async () => {
+        const ctx = await signedUp({ stripe: fakeStripe({ behavior: 'declined' }) });
+        await expect(ctx.service.traiterDemande(ctx.demande.id)).rejects.toThrow(/Carte refusée/);
+        const now = Math.floor(Date.now() / 1000);
+        await fulfillCheckoutSession(setupSession(ctx.demande.id, { id: 'cs_setup_2', setup_intent: 'seti_2', created: now + 60 }), { conn: ctx.conn, baseUrl: 'https://s', sendEmail: ctx.sendEmail });
+        // Stripe rejoue le webhook de la toute première session, créée bien avant
+        const replay = await fulfillCheckoutSession(setupSession(ctx.demande.id, { id: 'cs_setup_1b', setup_intent: 'seti_1', created: now - 86400 }), { conn: ctx.conn, baseUrl: 'https://s', sendEmail: ctx.sendEmail });
+        expect(replay.cardUpdated).toBe(false);
+        expect((await extraOf(ctx)).stripe_setup_intent_id).toBe('seti_2');
+    });
+
+    it('carte remplacée après un refus : l’admin est prévenu tout de suite (dossier à valider), une seule fois', async () => {
+        const ctx = await signedUp({ stripe: fakeStripe({ behavior: 'declined' }) });
+        await expect(ctx.service.traiterDemande(ctx.demande.id)).rejects.toThrow(/Carte refusée/);
+        ctx.outbox.length = 0;
+        const now = Math.floor(Date.now() / 1000);
+        const replaced = setupSession(ctx.demande.id, { id: 'cs_setup_2', setup_intent: 'seti_2', created: now + 60 });
+        await fulfillCheckoutSession(replaced, { conn: ctx.conn, baseUrl: 'https://s', sendEmail: ctx.sendEmail });
+        const alerts = ctx.outbox.filter((m) => m.type === 'admin_card_replaced');
+        expect(alerts).toHaveLength(1);
+        expect(alerts[0]).toMatchObject({ email: EMAIL });
+        expect(alerts[0].nom).not.toMatch(/📞/);
+        // Rejeu de la même session (webhook + retour navigateur) : pas de 2e alerte.
+        await fulfillCheckoutSession(replaced, { conn: ctx.conn, baseUrl: 'https://s', sendEmail: ctx.sendEmail });
+        expect(ctx.outbox.filter((m) => m.type === 'admin_card_replaced')).toHaveLength(1);
+    });
+
+    it('erreurs affichables par l’admin : chaque refus de validation porte un message lisible (jamais « Erreur serveur »)', async () => {
+        for (const behavior of ['declined', 'action', 'down']) {
+            const ctx = await signedUp({ stripe: fakeStripe({ behavior }) });
+            const err = await ctx.service.traiterDemande(ctx.demande.id).catch((e) => e);
+            expect(err.expose, behavior).toBe(true);
+            expect(err.message, behavior).toMatch(/dossier (reste en attente|NON validé)/);
+        }
+        await expect(chargeSignupSubscription(fakeStripe(), { demandeId: 'r', email: 'a@b.fr', clientName: 'A', planId: 'essentiel', interval: 'month', extra: {} })).rejects.toThrow(/Client Stripe introuvable/);
     });
 
     it('Stripe injoignable : erreur remontée, rien de créé, on peut réessayer', async () => {
         const ctx = await signedUp({ stripe: fakeStripe({ behavior: 'down' }) });
-        await expect(ctx.service.traiterDemande(ctx.demande.id)).rejects.toThrow(/connection to Stripe/);
+        await expect(ctx.service.traiterDemande(ctx.demande.id)).rejects.toThrow(/dossier NON validé : An error occurred with our connection to Stripe/);
         expect(ctx.all('SELECT COUNT(*) AS n FROM clients')[0].n).toBe(0);
         expect(ctx.all('SELECT status FROM demandes')[0].status).toBe('en_attente');
         ctx.stripe.state.behavior = 'paid';
@@ -350,12 +443,34 @@ describe('4. Refus du dossier : rien n’est débité, le client est prévenu', 
         expect(ctx.all('SELECT COUNT(*) AS n FROM demandes')[0].n).toBe(0);
     });
 
-    it('ancienne demande déjà payée : signalée « à rembourser », jamais « rien prélevé »', async () => {
-        const ctx = await setup();
+    it('ancienne demande déjà payée : SON abonnement est annulé, email « abonnement annulé » (jamais « rien prélevé »)', async () => {
+        const stripe = fakeStripe();
+        stripe.checkout = { sessions: { retrieve: vi.fn(async () => ({ id: 'cs_old', subscription: 'sub_old_paid' })) } };
+        stripe.subscriptions.retrieve.mockImplementation(async (id) => ({ id, status: 'active' }));
+        stripe.subscriptions.cancel = vi.fn(async (id) => ({ id, status: 'canceled' }));
+        const ctx = await setup({ stripe });
         await fulfillCheckoutSession({ id: 'cs_old', mode: 'subscription', status: 'complete', payment_status: 'paid', customer: 'cus_OLD', metadata: { demande_id: ctx.demande.id, planId: 'scan-plus', interval: 'month', email: EMAIL } }, { conn: ctx.conn, baseUrl: 'https://s', sendEmail: ctx.sendEmail });
-        const report = await ctx.service.refuserDemande(ctx.demande.id);
-        expect(report).toMatchObject({ alreadyCharged: true, stripe: 'already_charged' });
+        const report = await ctx.service.refuserDemande(ctx.demande.id, { reason: 'Pièce illisible' });
+        expect(report).toMatchObject({ alreadyCharged: true, stripe: 'subscription_canceled', subscriptionId: 'sub_old_paid', emailSent: true });
+        expect(stripe.subscriptions.cancel).toHaveBeenCalledWith('sub_old_paid'); // uniquement l'abonnement de CE dossier
         expect(ctx.stripe.calls.detach).toEqual([]);
+        const mail = buildTransactionalEmail(ctx.outbox.find((m) => m.type === 'demande_refusee'), { baseUrl: 'https://s' });
+        expect(mail.text).toMatch(/Votre abonnement a été annulé : aucun nouveau prélèvement/);
+        expect(mail.text).not.toMatch(/Aucun montant n'a été prélevé/);
+        expect(ctx.all('SELECT COUNT(*) AS n FROM demandes')[0].n).toBe(0);
+    });
+
+    it('déjà payée et Stripe injoignable : refus interrompu, RIEN n’est supprimé ni envoyé', async () => {
+        const stripe = fakeStripe();
+        stripe.checkout = { sessions: { retrieve: vi.fn(async () => { throw new Error('timeout'); }) } };
+        const ctx = await setup({ stripe });
+        await fulfillCheckoutSession({ id: 'cs_old', mode: 'subscription', status: 'complete', payment_status: 'paid', customer: 'cus_OLD', metadata: { demande_id: ctx.demande.id, planId: 'scan-plus', interval: 'month', email: EMAIL } }, { conn: ctx.conn, baseUrl: 'https://s', sendEmail: ctx.sendEmail });
+        ctx.outbox.length = 0;
+        const err = await ctx.service.refuserDemande(ctx.demande.id).catch((e) => e);
+        expect(err.expose).toBe(true);
+        expect(err.message).toMatch(/n’a pas pu être annulé.*rien n’a été supprimé/);
+        expect(ctx.all('SELECT COUNT(*) AS n FROM demandes')[0].n).toBe(1);
+        expect(ctx.outbox).toHaveLength(0);
     });
 
     it('demande inconnue : rien', async () => {
@@ -372,6 +487,17 @@ describe('5. Justificatifs après l’inscription : suivi et relances', () => {
         expect(computeMissingDocuments(['identite', 'justificatif'], { extra: { pieceIdentiteUrl: 'https://x', justificatifDomicileUrl: 'https://y' }, documents: [] })).toEqual([]);
     });
 
+    it('message d’un client en attente : pastille sur SA demande, pas dans le badge « Gestion Clients » ; lu → disparaît', async () => {
+        const ctx = await signedUp();
+        await ctx.service.addMessage(ctx.demande.id, { sender: 'client', content: 'Bonjour, mon justificatif arrive demain.' });
+        let [d] = await ctx.service.getDemandes();
+        expect(d.unreadCount).toBe(1);
+        expect((await ctx.service.getGlobalStats()).pendingMessages).toBe(0);
+        await ctx.service.markMessagesAsRead(ctx.demande.id, 'admin');
+        [d] = await ctx.service.getDemandes();
+        expect(d.unreadCount).toBe(0);
+    });
+
     it('la liste admin indique carte enregistrée et justificatifs manquants', async () => {
         const ctx = await signedUp();
         let [d] = await ctx.service.getDemandes();
@@ -384,7 +510,11 @@ describe('5. Justificatifs après l’inscription : suivi et relances', () => {
 
     it('relances à J+1, J+3, J+7, J+14 tant que les pièces manquent ; arrêt dès qu’elles sont déposées', async () => {
         const ctx = await signedUp();
-        const saved = new Date((await extraOf(ctx)).card_saved_at);
+        // Carte enregistrée à 11 h (Paris) un jour fixe : le test ne dépend plus de l'heure à laquelle il tourne
+        // (lancé entre 23 h et minuit, « +1 h » tombait le lendemain et la relance J+1 partait dès « J+0 »).
+        const fixed = { ...(await extraOf(ctx)), card_saved_at: '2026-12-10T10:00:00.000Z' };
+        await ctx.conn.execute('UPDATE demandes SET extra_info = ? WHERE id = ?', [JSON.stringify(fixed), ctx.demande.id]);
+        const saved = new Date(fixed.card_saved_at);
         const at = (days) => new Date(saved.getTime() + days * 86400000 + 3600000);
         const transporter = { sendMail: vi.fn(async () => ({ messageId: 'm' })) };
         const run = (now) => processSignupDocuments({ conn: ctx.conn, transporter, from: 's@x.fr', baseUrl: 'https://s', now });

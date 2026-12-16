@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { Icons } from './Icons';
 import { useTranslation } from '../../../i18n/LanguageContext';
-import { CONTACT_EMAIL } from '../../../constants/contact';
+import { CONTACT_EMAIL, CONTACT_PHONE_DISPLAY, CONTACT_PHONE_HREF } from '../../../constants/contact';
 import GoogleReviewCard from './GoogleReviewCard';
 
-export default function Aide({ setActiveTab }) {
+export default function Aide({ setActiveTab, clientData = null, mailCount = 0 }) {
     const { t } = useTranslation();
     const [openFaq, setOpenFaq] = useState(0);
     const faqsRaw = t('espaceClient.help.faqs');
@@ -82,12 +82,16 @@ export default function Aide({ setActiveTab }) {
                         <span style={{ fontSize: '13px', fontWeight: '700', color: 'var(--ec-text-main)' }}>
 {t('espaceClient.help.hours')}
                         </span>
+                        {/* Audit du 10/12/2026 (3.4) : numéro affiché et cliquable (appel direct sur mobile). */}
+                        <a href={CONTACT_PHONE_HREF} data-testid="help-phone" style={{ display: 'inline-block', marginTop: '8px', color: '#d97706', fontWeight: '800', fontSize: '15px', textDecoration: 'none' }}>
+                            {CONTACT_PHONE_DISPLAY}
+                        </a>
                     </div>
                 </div>
             </div>
 
             {/* FAQ Accordion */}
-            <GoogleReviewCard />
+            <GoogleReviewCard clientData={clientData} mailCount={mailCount} />
 
             <div className="ec-content-card" style={{ background: 'white', padding: '32px', borderRadius: '16px', border: '1px solid var(--ec-border)' }}>
                 <h3 style={{ fontSize: '20px', fontWeight: '800', color: 'var(--ec-text-main)', margin: '0 0 20px 0' }}>

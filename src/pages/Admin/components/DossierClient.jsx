@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Icons } from './Icons';
 import { adminDataService } from '../../../services/adminDataService';
-import { uploadFile } from '../../../utils/cloudinary';
+import { ACCEPTED_DOCUMENT_TYPES, isAcceptedDocument, storeDocumentFile } from '../../../utils/documentFiles';
 import { sendFailedPaymentEmail, sendAdminMessageEmail } from '../../../utils/emailService';
 import { DOC_LABELS, DOC_REMINDER_DAYS } from '../../../../shared/documentRequest.js';
 import { generateAttestationPdf, generateContratPdf } from '../../../utils/pdfGenerator';
@@ -18,6 +18,9 @@ import { isStripePayment, isCoveredOutsideStripe } from '../../../../shared/manu
 const currentGridHt = (plan) => PLAN_CATALOG[resolvePlanId(plan)]?.ht;
 import AddInvoiceModal from './AddInvoiceModal';
 import EmailHistory from './EmailHistory';
+import FirmaAdminPanel from './FirmaAdminPanel';
+import { downloadFirmaSignedContract } from '../../../utils/firmaApi';
+import { FIRMA_DOC_URL } from '../../../../shared/firmaContract.js';
 
 const formatDateLong = (dateStr) => {
     if (!dateStr) return 'Non définie';
@@ -42,14 +45,6 @@ const handleDataUrlDownload = (url, filename) => {
     document.body.removeChild(link);
 };
 
-const blobToBase64 = (blob) => {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-    });
-};
 
 export default function DossierClient({ client, onBack, onUpdate, showConfirm, showAlert, detailsLoaded = true }) {
     // Synchro Stripe automatique : une seule fois par dossier ouvert (sinon elle repart à chaque rafraîchissement de la liste).
@@ -266,8 +261,14 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
 
     const confirmFileUpload = async () => {
         if (!fileToName) return;
-        setIsUploading(true);
         const originalFile = fileToName;
+        if (!isAcceptedDocument(originalFile)) {
+            setFileToName(null);
+            setCustomFileName('');
+            appAlert('Format non accepté : envoyez un PDF ou une image (PNG, JPG).', { isWarning: true });
+            return;
+        }
+        setIsUploading(true);
 
         const originalExt = originalFile.name.includes('.') ? originalFile.name.substring(originalFile.name.lastIndexOf('.')) : '';
         let finalName = customFileName.trim() || originalFile.name;
@@ -279,15 +280,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
         setCustomFileName('');
 
         try {
-            const isPdf = originalFile.type === 'application/pdf' || originalFile.name.toLowerCase().endsWith('.pdf');
-            let finalUrl = '';
-
-            if (isPdf) {
-                finalUrl = await blobToBase64(originalFile);
-            } else {
-                const info = await uploadFile(originalFile, { folder: `clients/${client.id}/Documents` });
-                finalUrl = info.secure_url;
-            }
+            const finalUrl = await storeDocumentFile(originalFile, `clients/${client.id}/Documents`);
 
             await adminDataService.addDocument(client.id, {
                 name: finalName,
@@ -323,19 +316,14 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
 
     const confirmMailUpload = async (e) => {
         e.preventDefault();
+        if (mailFile && !isAcceptedDocument(mailFile)) {
+            appAlert('Format non accepté : envoyez un PDF ou une image (PNG, JPG).', { isWarning: true });
+            return;
+        }
         setIsUploadingMail(true);
 
         try {
-            let finalUrl = '';
-            if (mailFile) {
-                const isPdf = mailFile.type === 'application/pdf' || mailFile.name.toLowerCase().endsWith('.pdf');
-                if (isPdf) {
-                    finalUrl = await blobToBase64(mailFile);
-                } else {
-                    const info = await uploadFile(mailFile, { folder: `clients/${client.id}/Courriers` });
-                    finalUrl = info.secure_url;
-                }
-            }
+            const finalUrl = mailFile ? await storeDocumentFile(mailFile, `clients/${client.id}/Courriers`) : '';
 
             // Save mail
             await adminDataService.addClientMail(client.id, {
@@ -567,7 +555,8 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                 onBack();
             } catch (err) {
                 console.error("Error deleting client:", err);
-                await showAlert("Erreur lors de la suppression du client.");
+                // Cause donnée par le serveur (ex. Stripe injoignable : rien n'a été effacé) plutôt qu'un message générique.
+                await showAlert(err?.status === 409 && err?.message ? err.message : "Erreur lors de la suppression du client.", { isDanger: true });
             } finally {
                 setIsLoading(false);
             }
@@ -796,6 +785,31 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
         }
     };
 
+    /** Preuve de signature (nom, IP, date) à réimprimer sur un PDF signé regénéré : celle de la fiche, sinon celle du journal. */
+    const signatureProofFor = async (ex, kind) => {
+        const stored = kind === 'contract' ? ex?.contractSignProof : ex?.procurationSignProof;
+        if (stored) return stored;
+        try {
+            return await adminDataService.getSignatureProof(client.id, kind === 'contract' ? 'contrat_domiciliation' : 'procuration_postale');
+        } catch {
+            return null;
+        }
+    };
+
+    /** Contrat signé via Firma (`#firma-contract`) : PDF scellé servi par le serveur, jamais regénéré dans le navigateur. */
+    const downloadFirmaContract = async (spinnerId) => {
+        if (downloadingDocId) return;
+        setDownloadingDocId(spinnerId);
+        try {
+            await downloadFirmaSignedContract(client.id, `Contrat_Signe_${client.company || client.id}.pdf`);
+        } catch (err) {
+            console.error(err);
+            await showAlert(`Téléchargement du contrat scellé impossible : ${err?.message || err}`, { isDanger: true });
+        } finally {
+            setDownloadingDocId(null);
+        }
+    };
+
     const handleSaveDetails = async () => {
         setIsSavingDetails(true);
         try {
@@ -822,7 +836,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
             showAlert("Informations mises à jour avec succès.");
         } catch (e) {
             console.error(e);
-            showAlert("Erreur lors de la sauvegarde.");
+            showAlert(e?.status === 409 && e?.message ? e.message : "Erreur lors de la sauvegarde.");
         } finally {
             setIsSavingDetails(false);
         }
@@ -1053,7 +1067,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                         </a>
                                     )}
                                     {(Array.isArray(extra?.justificatifDomicileUrls) ? extra.justificatifDomicileUrls : []).map((url, i) => (
-                                        (url && url !== extra?.justificatifDomicileUrl && !url.startsWith('data:')) ? (
+                                        (typeof url === 'string' && url && url !== extra?.justificatifDomicileUrl && !url.startsWith('data:')) ? (
                                             <a key={url} href={url} target="_blank" rel="noopener noreferrer"
                                                 style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '9px 16px', borderRadius: '8px', textDecoration: 'none', background: '#f1f5f9', border: '1px solid #cbd5e1', color: '#334155', fontWeight: 600, fontSize: '13px' }}>
                                                 <Icons.Eye style={{ width: '16px', height: '16px', marginRight: '6px' }} /> Justificatif de domicile ({i + 1})
@@ -1089,9 +1103,13 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                     )}
                                     {extra?.contractSignedUrl && (
                                         <a
-                                            href={extra.contractSignedUrl === '#local-signature' || extra.contractSignedUrl.startsWith('data:') ? '#' : extra.contractSignedUrl}
+                                            href={extra.contractSignedUrl === '#local-signature' || extra.contractSignedUrl === FIRMA_DOC_URL || extra.contractSignedUrl.startsWith('data:') ? '#' : extra.contractSignedUrl}
                                             onClick={async (e) => {
-                                                if (extra.contractSignedUrl.startsWith('data:')) {
+                                                if (extra.contractSignedUrl === FIRMA_DOC_URL) {
+                                                    // Contrat signé via Firma : PDF scellé stocké chez nous.
+                                                    e.preventDefault();
+                                                    await downloadFirmaContract('contrat-signe');
+                                                } else if (extra.contractSignedUrl.startsWith('data:')) {
                                                     e.preventDefault();
                                                     handleDataUrlDownload(extra.contractSignedUrl, `Contrat_Signe_${client.company || client.id}.pdf`);
                                                 } else if (extra.contractSignedUrl === '#local-signature') {
@@ -1101,7 +1119,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                                         setDownloadingDocId('contrat-signe');
                                                         try {
                                                             const { generateSignedContratBlob } = await import('../../../utils/pdfGenerator');
-                                                            const blob = await generateSignedContratBlob(client, extra.contractSignatureUrl);
+                                                            const blob = await generateSignedContratBlob(client, extra.contractSignatureUrl, await signatureProofFor(extra, 'contract'));
                                                             const url = URL.createObjectURL(blob);
                                                             const a = document.createElement('a');
                                                             a.href = url;
@@ -1118,7 +1136,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                                     }
                                                 }
                                             }}
-                                            target={extra.contractSignedUrl === '#local-signature' || extra.contractSignedUrl.startsWith('data:') ? '_self' : '_blank'}
+                                            target={extra.contractSignedUrl === '#local-signature' || extra.contractSignedUrl === FIRMA_DOC_URL || extra.contractSignedUrl.startsWith('data:') ? '_self' : '_blank'}
                                             rel="noopener noreferrer"
                                             style={{
                                                 display: 'inline-flex', alignItems: 'center', gap: '8px',
@@ -1129,7 +1147,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                                 pointerEvents: downloadingDocId ? 'none' : 'auto'
                                             }}
                                         >
-                                            {downloadingDocId === 'contrat-signe' ? 'Génération...' : <><Icons.Eye style={{ width: '16px', height: '16px', marginRight: '6px' }} /> Voir le Contrat</>}
+                                            {downloadingDocId === 'contrat-signe' ? (extra.contractSignedUrl === FIRMA_DOC_URL ? 'Téléchargement...' : 'Génération...') : <><Icons.Eye style={{ width: '16px', height: '16px', marginRight: '6px' }} /> Voir le Contrat</>}
                                         </a>
                                     )}
                                     {extra?.procurationSignedUrl && (
@@ -1146,7 +1164,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                                         setDownloadingDocId('procuration-signe');
                                                         try {
                                                             const { generateSignedProcurationBlob } = await import('../../../utils/pdfGenerator');
-                                                            const blob = await generateSignedProcurationBlob(client, extra.procurationSignatureUrl, extra.procurationData);
+                                                            const blob = await generateSignedProcurationBlob(client, extra.procurationSignatureUrl, extra.procurationData || {}, await signatureProofFor(extra, 'procuration'));
                                                             const url = URL.createObjectURL(blob);
                                                             const a = document.createElement('a');
                                                             a.href = url;
@@ -1221,7 +1239,9 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                                 </span>
                                             )}
                                         </div>
-                                        {contractSigned && contractUrl && (
+                                        {/* Contrat signé via Firma (#firma-contract) : le PDF scellé se télécharge depuis le
+                                            panneau Firma ci-dessous (downloadFirmaSignedContract), jamais regénéré ici. */}
+                                        {contractSigned && contractUrl && contractUrl !== FIRMA_DOC_URL && (
                                             <div style={{ background: 'white', padding: '12px 20px' }}>
                                                 <a
                                                     href={contractUrl === '#local-signature' || contractUrl.startsWith('data:') ? '#' : contractUrl}
@@ -1238,7 +1258,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                                                 setDownloadingDocId('contrat-signe');
                                                                 try {
                                                                     const { generateSignedContratBlob } = await import('../../../utils/pdfGenerator');
-                                                                    const blob = await generateSignedContratBlob(client, extra.contractSignatureUrl);
+                                                                    const blob = await generateSignedContratBlob(client, extra.contractSignatureUrl, await signatureProofFor(extra, 'contract'));
                                                                     const url = URL.createObjectURL(blob);
                                                                     const a = document.createElement('a');
                                                                     a.href = url;
@@ -1277,6 +1297,8 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                                 </a>
                                             </div>
                                         )}
+                                        {/* Signature Firma : statut, nouvelle demande, archivage, PDF scellé (rien pour un ancien contrat signé). */}
+                                        <FirmaAdminPanel client={client} showConfirm={showConfirm} showAlert={showAlert} onUpdate={onUpdate} />
                                     </div>
 
                                     {/* PROCURATION POSTALE */}
@@ -1345,7 +1367,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                                                 setDownloadingDocId('procuration-signe');
                                                                 try {
                                                                     const { generateSignedProcurationBlob } = await import('../../../utils/pdfGenerator');
-                                                                    const blob = await generateSignedProcurationBlob(client, extra.procurationSignatureUrl, extra.procurationData);
+                                                                    const blob = await generateSignedProcurationBlob(client, extra.procurationSignatureUrl, extra.procurationData || {}, await signatureProofFor(extra, 'procuration'));
                                                                     const url = URL.createObjectURL(blob);
                                                                     const a = document.createElement('a');
                                                                     a.href = url;
@@ -1416,6 +1438,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                     <input
                                         type="file"
                                         id="admin-file-upload"
+                                        accept={ACCEPTED_DOCUMENT_TYPES}
                                         style={{ display: 'none' }}
                                         onChange={handleFileChange}
                                         disabled={isUploading}
@@ -1504,8 +1527,14 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                                                 </div>
                                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                                                     <a
-                                                                        href={(doc.url === '#local-signature' || doc.url === '#local-procuration' || (doc.url && doc.url.startsWith('data:'))) ? '#' : doc.url}
+                                                                        href={(doc.url === '#local-signature' || doc.url === '#local-procuration' || doc.url === FIRMA_DOC_URL || (doc.url && doc.url.startsWith('data:'))) ? '#' : doc.url}
                                                                         onClick={async (e) => {
+                                                                            if (doc.url === FIRMA_DOC_URL) {
+                                                                                // Contrat signé via Firma : PDF scellé stocké chez nous.
+                                                                                e.preventDefault();
+                                                                                await downloadFirmaContract(doc.id);
+                                                                                return;
+                                                                            }
                                                                             if (doc.url && doc.url.startsWith('data:')) {
                                                                                 e.preventDefault();
                                                                                 handleDataUrlDownload(doc.url, doc.name || 'document.pdf');
@@ -1519,7 +1548,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                                                                     setDownloadingDocId(doc.id);
                                                                                     try {
                                                                                         const { generateSignedContratBlob } = await import('../../../utils/pdfGenerator');
-                                                                                        const blob = await generateSignedContratBlob(client, extraInfo.contractSignatureUrl);
+                                                                                        const blob = await generateSignedContratBlob(client, extraInfo.contractSignatureUrl, await signatureProofFor(extraInfo, 'contract'));
                                                                                         const url = URL.createObjectURL(blob);
                                                                                         const a = document.createElement('a');
                                                                                         a.href = url;
@@ -1542,7 +1571,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                                                                     setDownloadingDocId(doc.id);
                                                                                     try {
                                                                                         const { generateSignedProcurationBlob } = await import('../../../utils/pdfGenerator');
-                                                                                        const blob = await generateSignedProcurationBlob(client, extraInfo.procurationSignatureUrl, extraInfo.procurationData);
+                                                                                        const blob = await generateSignedProcurationBlob(client, extraInfo.procurationSignatureUrl, extraInfo.procurationData || {}, await signatureProofFor(extraInfo, 'procuration'));
                                                                                         const url = URL.createObjectURL(blob);
                                                                                         const a = document.createElement('a');
                                                                                         a.href = url;
@@ -1559,7 +1588,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                                                                 }
                                                                             }
                                                                         }}
-                                                                        target={(doc.url === '#local-signature' || doc.url === '#local-procuration' || (doc.url && doc.url.startsWith('data:'))) ? '_self' : '_blank'}
+                                                                        target={(doc.url === '#local-signature' || doc.url === '#local-procuration' || doc.url === FIRMA_DOC_URL || (doc.url && doc.url.startsWith('data:'))) ? '_self' : '_blank'}
                                                                         rel="noopener noreferrer"
                                                                         style={{ color: '#0f172a', background: '#f8fafc', border: '1px solid #e2e8f0', padding: '6px 12px', borderRadius: '6px', fontSize: '12.5px', fontWeight: 600, textDecoration: 'none', transition: 'all 0.2s' }}
                                                                     >
@@ -1833,7 +1862,7 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                     <input
                                         id="mail-file-input"
                                         type="file"
-                                        accept=".pdf,image/*"
+                                        accept={ACCEPTED_DOCUMENT_TYPES}
                                         onChange={handleMailFileChange}
                                         style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px dashed #94A3B8', fontSize: '14px', boxSizing: 'border-box', background: 'white' }}
                                     />
@@ -2208,8 +2237,12 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                                                 const confirmed = await showConfirm(`Supprimer le paiement ${p.invoice_ref} ?`);
                                                                 if (confirmed) {
                                                                     try {
-                                                                        await adminDataService.deletePayment(p.id);
+                                                                        const removed = await adminDataService.deletePayment(p.id);
                                                                         setPayments(prev => prev.filter(x => x.id !== p.id));
+                                                                        if (removed?.coverageRemoved) {
+                                                                            onUpdate();
+                                                                            await showAlert("Paiement supprimé. La mention « à jour jusqu'au » qu'il avait posée est retirée : les relances d'impayé reprennent normalement. Ressaisissez un autre règlement s'il y en a un.");
+                                                                        }
                                                                     } catch (err) {
                                                                         await showAlert("Erreur de suppression");
                                                                     }
@@ -2390,28 +2423,17 @@ export default function DossierClient({ client, onBack, onUpdate, showConfirm, s
                                         </div>
                                         <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '16px', boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}>
                                             <div style={{ fontSize: '11px', fontWeight: '600', color: '#64748B', marginBottom: '6px', textTransform: 'uppercase' }}>Offre Courrier</div>
-                                            {isEditingDetails ? (
-                                                <select value={editFormData.offre || ''} onChange={e => setEditFormData({ ...editFormData, offre: e.target.value })} style={{ width: '100%', padding: '6px', fontSize: '14px', border: '1px solid #cbd5e1', borderRadius: '4px' }}>
-                                                    <option value="notification">Essentiel — notification avec photo</option>
-                                                    <option value="scan">Confort — numérisation 40 plis/mois</option>
-                                                    <option value="reexpedition">Premium — 100 plis, réexpédition, colis</option>
-                                                </select>
-                                            ) : (
-                                                <div style={{ fontSize: '14px', fontWeight: '700', color: '#2563EB' }}>
-                                                    {extra.offre === 'scan' ? 'Confort — numérisation' : (extra.offre === 'reexpedition' ? 'Premium — numérisation, réexpédition, colis' : 'Essentiel — notification')}
-                                                </div>
-                                            )}
+                                            {/* Lecture seule : changer l'offre ici ne changeait que le dossier (ni la colonne plan, ni le prix, ni Stripe). */}
+                                            <div style={{ fontSize: '14px', fontWeight: '700', color: '#2563EB' }}>
+                                                {{ 'scan-plus': 'Confort — numérisation', physique: 'Premium — numérisation, réexpédition, colis' }[resolvePlanId(client.plan || extra.offre)] || 'Essentiel — notification'}
+                                            </div>
+                                            {isEditingDetails && <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '4px' }}>À changer par le client (Mon abonnement → Changer de formule) : l'abonnement Stripe suit.</div>}
                                         </div>
                                         <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '16px', boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}>
                                             <div style={{ fontSize: '11px', fontWeight: '600', color: '#64748B', marginBottom: '6px', textTransform: 'uppercase' }}>Fréquence</div>
-                                            {isEditingDetails ? (
-                                                <select value={editFormData.frequence || ''} onChange={e => setEditFormData({ ...editFormData, frequence: e.target.value })} style={{ width: '100%', padding: '6px', fontSize: '14px', border: '1px solid #cbd5e1', borderRadius: '4px' }}>
-                                                    <option value="annuel">Annuelle</option>
-                                                    <option value="mensuel">Mensuelle</option>
-                                                </select>
-                                            ) : (
-                                                <div style={{ fontSize: '13px', fontWeight: '600', color: '#0F172A' }}>{extra.frequence === 'annuel' ? (extra.grille_tarifaire ? 'Annuelle (−20 %)' : 'Annuelle (10 mensualités)') : 'Mensuelle'}</div>
-                                            )}
+                                            {/* Lecture seule : la fréquence est celle de l'abonnement Stripe (la changer ici ne modifiait que l'affichage et le contrat). */}
+                                            <div style={{ fontSize: '13px', fontWeight: '600', color: '#0F172A' }}>{extra.frequence === 'annuel' ? (extra.grille_tarifaire ? 'Annuelle (−20 %)' : 'Annuelle (10 mensualités)') : 'Mensuelle'}</div>
+                                            {isEditingDetails && <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '4px' }}>Fixée par l'abonnement Stripe.</div>}
                                         </div>
                                     </div>
                                 </>

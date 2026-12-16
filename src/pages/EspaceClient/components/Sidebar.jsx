@@ -6,7 +6,7 @@ import logoSvg from '../../../assets/DomiciliationPasCher-Logo-11.svg';
 import { useTranslation } from '../../../i18n/LanguageContext';
 import { parseExtraInfo } from '../../../utils/contractLegalFields';
 
-export default function Sidebar({ activeTab, setActiveTab, mailCount, unreadMsgsCount, hasNewDocs, hasNewFactures, user, clientData }) {
+export default function Sidebar({ activeTab, setActiveTab, mailCount, unreadMsgsCount, hasNewDocs, hasNewFactures, paymentAlert = false, user, clientData }) {
     const { t } = useTranslation();
     const displayName = user?.firstName || parseExtraInfo(clientData?.extra_info).prenom || clientData?.name || clientData?.company || '';
 
@@ -26,7 +26,7 @@ export default function Sidebar({ activeTab, setActiveTab, mailCount, unreadMsgs
         ] },
         { label: t('espaceClient.sidebar.groupBilling'), items: [
             { id: 'factures', icon: Icons.Invoice, label: t('espaceClient.sidebar.invoices'), dot: hasNewFactures },
-            { id: 'paiement', icon: Icons.CreditCard, label: t('espaceClient.sidebar.payment') },
+            { id: 'paiement', icon: Icons.CreditCard, label: t('espaceClient.sidebar.payment'), dot: paymentAlert },
         ] },
         { label: t('espaceClient.sidebar.groupServices'), items: [
             { id: 'meeting', icon: Icons.Calendar, label: t('espaceClient.sidebar.meeting') },

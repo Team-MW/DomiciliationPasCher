@@ -5,13 +5,34 @@ import { useTranslation } from '../../../i18n/LanguageContext';
 import { appAlert } from '../../../components/AppDialog/dialogApi';
 import { useState, useEffect } from 'react';
 
+/**
+ * Audit du 10/12/2026 (3.3) : les factures déjà affichées dans cet onglet du navigateur réapparaissent tout de suite
+ * (la synchronisation Stripe prend plusieurs secondes) puis sont remplacées par la liste à jour.
+ */
+const invoicesCacheKey = (clientId) => (clientId ? `dpc_invoices_${clientId}` : null);
+function readInvoicesCache(clientId) {
+    const key = invoicesCacheKey(clientId);
+    if (!key) return null;
+    try {
+        const list = JSON.parse(sessionStorage.getItem(key) || 'null');
+        return Array.isArray(list) ? list : null;
+    } catch {
+        return null;
+    }
+}
+function writeInvoicesCache(clientId, list) {
+    const key = invoicesCacheKey(clientId);
+    if (!key) return;
+    try { sessionStorage.setItem(key, JSON.stringify(list)); } catch { /* stockage plein ou indisponible */ }
+}
+
 const interpolate = (template, vars) =>
     Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), template);
 
 export default function Factures({ clientData, setClientData }) {
     const { t, lang } = useTranslation();
-    const [realPayments, setRealPayments] = useState([]);
-    const [isLoading, setIsLoading] = useState(true);
+    const [realPayments, setRealPayments] = useState(() => readInvoicesCache(clientData?.id) || []);
+    const [isLoading, setIsLoading] = useState(() => !readInvoicesCache(clientData?.id));
     const [loadError, setLoadError] = useState(null);
     const [isPortalLoading, setIsPortalLoading] = useState(false);
 
@@ -89,7 +110,8 @@ export default function Factures({ clientData, setClientData }) {
         if (!clientData?.id) return;
 
         const fetchPayments = async () => {
-            setIsLoading(true);
+            // Liste en cache affichée : pas d'écran « chargement », la mise à jour se fait en arrière-plan.
+            setIsLoading(!readInvoicesCache(clientData.id));
             setLoadError(null);
             try {
                 let currentStripeId = null;
@@ -129,7 +151,9 @@ export default function Factures({ clientData, setClientData }) {
                 } catch (e) {
                     console.warn('Règlements manuels non chargés :', e?.message || e);
                 }
-                setRealPayments([...formattedStripe, ...manual].sort((a, b) => new Date(b.date) - new Date(a.date)));
+                const sorted = [...formattedStripe, ...manual].sort((a, b) => new Date(b.date) - new Date(a.date));
+                setRealPayments(sorted);
+                writeInvoicesCache(clientData.id, sorted);
 
                 if (syncData.subscriptionStatus) {
                     const newClientStatus = resolveClientStatusFromStripe(clientData.status, syncData.subscriptionStatus, clientData.extra_info);

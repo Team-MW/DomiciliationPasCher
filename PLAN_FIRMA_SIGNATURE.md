@@ -1,10 +1,17 @@
-# Signature électronique avec Firma.dev : plan de passage (préparation, rien n'est codé)
+# Signature électronique avec Firma.dev : plan de passage
 
 Préparé le 14/12/2026 d'après la documentation publique de Firma (docs.firma.dev, firma.dev/pricing, firma.dev/security).
 Répond au point 1.3 et à la question 2 de l'audit du 10/12/2026 : contrat refusé par l'INPI, besoin de prouver qui a
 signé quoi, signature des deux parties, PDF scellé hors du navigateur du client.
 
-**Statut : en attente du feu vert.** Aucune ligne de code, aucune clé, aucun appel à Firma n'a été fait.
+**Statut : codé le 16/12/2026 (F1–F6, F8–F10). Non fait : F7 rappel J+3. Sceau « CASSIN LUDOVIC » créé par le propriétaire le
+16/12 (image importée, par défaut) ; essai réel en clé test réussi le 16/12 (`node scripts/firma-e2e.mjs` : signature client,
+sceau appliqué automatiquement, PDF scellé archivé, email avec pièce jointe). En attente : approbation de `pdfGenerator.js`,
+webhook + variables Vercel, essai sur Preview puis Production (Safari, iPhone). Relecture du 16/12 (11 constats) corrigée :
+base partagée test/production, identifiant du signataire hors d'`extra_info`, date de signature posée par Firma, rattrapage du
+cron borné et placé en dernier, plafond de demandes ; essai réel en clé test refait avec le sceau (vert).** L'email « contrat signé » avec le PDF scellé joint (première moitié
+de F7) est fait. Fonctionnement : `AI_INSTRUCTIONS.md` section 5 (« Signature Firma ») ; mise en service :
+`FIRMA_CLES_ET_MISE_EN_PRODUCTION.md`. Les sections 1 à 7 ci-dessous sont l'étude préalable du 14/12, gardée pour mémoire.
 
 ## 1. Ce que Firma apporte, et ses limites
 
@@ -63,7 +70,24 @@ Ce qui ne change pas : le texte du contrat, les règles d'accès (pas de signatu
 
 Estimation : 4 à 6 jours de travail, dont la moitié pour F1.
 
-## 5. Décisions à prendre avant de commencer
+## Décisions D1–D6 tranchées (16/12/2026)
+
+- **D1. Niveau** : pas de code par email (OTP) ; `require_otp_verification: false` posé explicitement.
+- **D2. Domiciliataire** : sceau d'organisation de l'espace Firma « CASSIN LUDOVIC », en ordre 2 (après le client), appliqué
+  automatiquement (sceau par défaut de l'espace, aucun `seal_id`). Clé live sans sceau par défaut : le site refuse de lancer une
+  signature (message clair pour l'admin) ; clé test sans sceau : le client signe seul (essais locaux). Le sceau est créé par le
+  propriétaire dans le tableau de bord. Pas de file « à contresigner ».
+- **D3. Emails de Firma** : tous coupés (`send_signing_email`, `send_finish_email`, `send_expiration_email`,
+  `send_cancellation_email` à `false`), jamais de destinataire en copie. Nos emails prennent le relais (« contrat signé » avec
+  le PDF scellé joint).
+- **D4. Documents** : un seul PDF par signature (contrat + annexes) = 1 crédit.
+- **D5. Clients existants** : seuls les clients qui n'ont pas encore signé passent par Firma ; les contrats déjà signés gardent
+  leur téléchargement et leur régénération actuels.
+- **D6. Compte** : espace dédié « CASSIN LUDOVIC » (français, Europe/Paris, logo). `.env.local` : `FIRMA_API_KEY` = clé test de
+  cet espace, `FIRMA_API_KEY_LIVE` (jamais lue par le code), `FIRMA_ADMIN_API_KEY_TEST` (scripts de configuration),
+  `FIRMA_WORKSPACE_ID`. Production (Vercel) : `FIRMA_API_KEY` (live), `FIRMA_WEBHOOK_SECRET`, `FIRMA_WORKSPACE_ID`.
+
+## 5. Décisions à prendre avant de commencer (étude du 14/12, tranchées ci-dessus)
 
 - **D1. Niveau** : signature simple avec preuve (suffisant pour la plupart des contrats) ou avancée avec vérification du signataire par code envoyé par email ? La seconde ajoute une étape pour le client.
 - **D2. Signature du domiciliataire** : (a) M. Cassin signe chaque contrat à la main (délai, mais vraie signature), ou (b) sceau d'organisation appliqué automatiquement après la signature du client (à confirmer avec Firma : option à activer, et vérifier qu'aucune action manuelle n'est requise).

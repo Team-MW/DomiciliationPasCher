@@ -2,6 +2,13 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react-swc'
 import fs from 'fs'
 import path from 'path'
+import { injectStructuredData } from './scripts/structured-data.mjs'
+
+/** Données structurées schema.org (LocalBusiness, offres) générées depuis shared/plans.js et shared/company.js. */
+const structuredDataPlugin = {
+  name: 'structured-data',
+  transformIndexHtml: (html) => injectStructuredData(html),
+};
 
 // Adapte une réponse Node à l'interface `res` attendue par les handlers Vercel.
 export const makeVercelRes = (res) => {
@@ -69,8 +76,8 @@ const localApiPlugin = {
         req.query = Object.fromEntries(urlObj.searchParams);
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           const raw = await readBody(req);
-          // Le webhook Stripe vérifie la signature sur le corps brut.
-          if (urlObj.pathname === '/api/stripe-webhook') {
+          // Les webhooks Stripe et Firma vérifient la signature sur le corps brut.
+          if (urlObj.pathname === '/api/stripe-webhook' || urlObj.pathname === '/api/firma-webhook') {
             req.body = raw;
           } else {
             const text = raw.toString('utf-8');
@@ -95,7 +102,7 @@ const localApiPlugin = {
 }
 
 export default defineConfig({
-  plugins: [react(), localApiPlugin],
+  plugins: [react(), localApiPlugin, structuredDataPlugin],
   optimizeDeps: {
     // Paquets exclus du pré-bundling : ils DOIVENT rester des dépendances directes dans
     // package.json (installés à la racine de node_modules), sinon les imports de

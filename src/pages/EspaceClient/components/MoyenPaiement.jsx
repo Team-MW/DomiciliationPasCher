@@ -6,6 +6,7 @@ import { useTranslation } from '../../../i18n/LanguageContext';
 import { appAlert } from '../../../components/AppDialog/dialogApi';
 import { handleCheckout } from '../../../utils/stripe';
 import { isCardSavedOnly } from '../../../../shared/signupPayment.js';
+import { firstPaymentPending } from '../../../../shared/dossierGate.js';
 import { resolvePlanId } from '../../../data/plans.js';
 
 export default function MoyenPaiement({ clientData, setClientData }) {
@@ -108,14 +109,45 @@ export default function MoyenPaiement({ clientData, setClientData }) {
     // de la validation, le client en enregistre une autre ici (nouvelle session Stripe pour la même demande).
     const pendingExtra = parseExtraInfo(clientData?.extra_info);
     const cardOnly = Boolean(clientData?.isTemporary) && isCardSavedOnly(pendingExtra) && !pendingExtra.stripe_subscription_id;
+    // Dossier créé par l'admin, premier paiement jamais fait : le seul vrai moyen de payer est le lien de paiement (le portail
+    // Stripe n'enregistre qu'une carte, il ne démarre pas l'abonnement : le client croyait avoir payé).
+    // Même règle que le blocage du contrat (shared/dossierGate.js) : un règlement hors Stripe saisi par l'admin solde le 1er
+    // paiement (avant : « Régler mon premier paiement » restait proposé à un client qui avait payé par virement).
+    const awaitingFirstPayment = !clientData?.isTemporary && pendingExtra.payment_status === 'pending' && firstPaymentPending(pendingExtra);
+    // Dossier validé dont le 1er prélèvement n'a pas abouti (banque qui demande une confirmation) : lien de confirmation Stripe.
+    const confirmFirstPayment = !clientData?.isTemporary && isCardSavedOnly(pendingExtra) && firstPaymentPending(pendingExtra);
+    const confirmLink = confirmFirstPayment && /^https:\/\//i.test(String(pendingExtra.payment_action_url || '')) ? pendingExtra.payment_action_url : null;
+    const payLink = awaitingFirstPayment && pendingExtra.payment_token ? `/api/pay?token=${encodeURIComponent(pendingExtra.payment_token)}` : null;
     const [replacing, setReplacing] = useState(false);
+    // Retour après remplacement de carte (?card_replaced=1, sans session) : message de confirmation, lu une fois à l'ouverture.
+    const [cardReplacedNotice] = useState(() => {
+        if (typeof window === 'undefined') return false;
+        const params = new URLSearchParams(window.location.search);
+        return params.get('card_replaced') === '1' && !params.get('session_id');
+    });
+
+    // Retour de Stripe après « Enregistrer une autre carte » : on fait enregistrer la nouvelle carte tout de suite (sans
+    // attendre le webhook), puis on recharge l'espace pour afficher l'état à jour.
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const params = new URLSearchParams(window.location.search);
+        const sessionId = params.get('session_id');
+        if (!sessionId || !/^cs_[A-Za-z0-9_]+$/.test(sessionId)) return;
+        let cancelled = false;
+        (async () => {
+            try { await fetch(`/api/verify-session?session_id=${encodeURIComponent(sessionId)}`); } catch { /* le webhook prendra le relais */ }
+            if (!cancelled) window.location.replace(`${window.location.pathname}?tab=paiement&card_replaced=1`);
+        })();
+        return () => { cancelled = true; };
+    }, []);
     const handleReplaceCard = async () => {
         if (replacing) return;
         setReplacing(true);
         try {
             await handleCheckout(
                 resolvePlanId(clientData.plan || pendingExtra.offre), 0, '', pendingExtra.frequence === 'annuel' ? 'year' : 'month',
-                null, `${window.location.origin}/app/espace-client?tab=paiement`, clientData.email, clientData.name || '', { demande_id: clientData.id },
+                // Retour dans l'espace client (et non sur l'accueil : pas de 2e « inscription enregistrée » ni de conversion).
+                `${window.location.origin}/app/espace-client?tab=paiement`, `${window.location.origin}/app/espace-client?tab=paiement`, clientData.email, clientData.name || '', { demande_id: clientData.id },
             );
         } catch (err) {
             console.error('Nouvelle carte :', err);
@@ -126,6 +158,37 @@ export default function MoyenPaiement({ clientData, setClientData }) {
 
     return (
         <div className="ec-tab-animate" style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
+            {cardReplacedNotice && (
+                <div data-testid="card-replaced-notice" role="status" style={{ background: '#f0fdf4', border: '1.5px solid #bbf7d0', borderRadius: '14px', padding: '14px 18px', color: '#166534', fontWeight: 700, fontSize: '14px' }}>
+                    {t('espaceClient.payment.cardReplacedOk')}
+                </div>
+            )}
+            {awaitingFirstPayment && (
+                <div data-testid="first-payment-banner" style={{ background: '#fff7ed', border: '1.5px solid #fed7aa', borderRadius: '14px', padding: '18px 20px' }}>
+                    <div style={{ fontWeight: 800, fontSize: '15px', color: '#9a3412' }}>{t('espaceClient.payment.awaitingTitle')}</div>
+                    <p style={{ margin: '6px 0 0', fontSize: '13.5px', lineHeight: 1.6, color: '#334155' }}>
+                        {payLink ? t('espaceClient.payment.awaitingBody') : t('espaceClient.payment.awaitingNoLink')}
+                    </p>
+                    {payLink && (
+                        <a href={payLink} data-testid="first-payment-link" style={{ display: 'inline-block', marginTop: '12px', padding: '10px 16px', borderRadius: '10px', background: '#ea580c', color: 'white', fontWeight: 700, fontSize: '13.5px', textDecoration: 'none' }}>
+                            {t('espaceClient.payment.payNow')}
+                        </a>
+                    )}
+                </div>
+            )}
+            {confirmFirstPayment && (
+                <div data-testid="confirm-payment-banner" style={{ background: '#fff7ed', border: '1.5px solid #fed7aa', borderRadius: '14px', padding: '18px 20px' }}>
+                    <div style={{ fontWeight: 800, fontSize: '15px', color: '#9a3412' }}>{t('espaceClient.payment.confirmTitle')}</div>
+                    <p style={{ margin: '6px 0 0', fontSize: '13.5px', lineHeight: 1.6, color: '#334155' }}>
+                        {confirmLink ? t('espaceClient.payment.confirmBody') : t('espaceClient.payment.confirmNoLink')}
+                    </p>
+                    {confirmLink && (
+                        <a href={confirmLink} target="_blank" rel="noopener noreferrer" data-testid="confirm-payment-link" style={{ display: 'inline-block', marginTop: '12px', padding: '10px 16px', borderRadius: '10px', background: '#ea580c', color: 'white', fontWeight: 700, fontSize: '13.5px', textDecoration: 'none' }}>
+                            {t('espaceClient.payment.confirmNow')}
+                        </a>
+                    )}
+                </div>
+            )}
             {cardOnly && (
                 <div data-testid="card-saved-banner" style={{ background: pendingExtra.card_declined_at ? '#fef2f2' : '#eff6ff', border: `1.5px solid ${pendingExtra.card_declined_at ? '#fecaca' : '#bfdbfe'}`, borderRadius: '14px', padding: '18px 20px' }}>
                     <div style={{ fontWeight: 800, fontSize: '15px', color: pendingExtra.card_declined_at ? '#b91c1c' : '#1e40af' }}>
@@ -178,7 +241,7 @@ export default function MoyenPaiement({ clientData, setClientData }) {
                         <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '14px' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                                 <span style={{ color: '#64748b' }}>{t('espaceClient.payment.statusLabel')}</span>
-                                <strong style={{ color: cardDetails ? '#10b981' : '#d97706' }}>{cardDetails ? t('espaceClient.payment.statusOk') : t('espaceClient.payment.statusNone')}</strong>
+                                <strong style={{ color: cardDetails && !awaitingFirstPayment ? '#10b981' : '#d97706' }}>{awaitingFirstPayment ? t('espaceClient.payment.statusAwaiting') : (cardDetails ? t('espaceClient.payment.statusOk') : t('espaceClient.payment.statusNone'))}</strong>
                             </div>
                             {cardDetails ? (
                                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -196,7 +259,9 @@ export default function MoyenPaiement({ clientData, setClientData }) {
                         </div>
                     </div>
 
-                    <div style={{ marginTop: '28px' }}>
+                    {/* Avant validation, ou avant le 1er paiement : le portail Stripe n'est pas le bon chemin (la carte qu'on y ajoute
+                        n'est ni celle prélevée à la validation, ni un paiement). */}
+                    {!cardOnly && !awaitingFirstPayment && <div style={{ marginTop: '28px' }}>
                         <button
                             onClick={handleManagePaymentMethods}
                             disabled={isPortalLoading}
@@ -209,7 +274,7 @@ export default function MoyenPaiement({ clientData, setClientData }) {
                         <p style={{ fontSize: '12px', color: '#94a3b8', textAlign: 'center', marginTop: '10px' }}>
                             {t('espaceClient.payment.redirect')}
                         </p>
-                    </div>
+                    </div>}
                 </div>
 
                 {/* Security info card */}

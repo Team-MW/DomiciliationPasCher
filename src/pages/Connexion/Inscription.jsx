@@ -70,7 +70,7 @@ export default function InscriptionPage() {
                 setIsAllowed(true);
                 setShowFallback(false);
             } else {
-                await appAlert("Aucun paiement validé trouvé pour cet e-mail. Vérifiez l'adresse ou contactez le support.", { isWarning: true, title: 'Aucun paiement trouvé' });
+                await appAlert("Aucune inscription trouvée pour cet e-mail. Utilisez l'adresse saisie lors de votre inscription (celle où vous avez reçu nos emails), ou contactez le support.", { isWarning: true, title: 'Aucune inscription trouvée' });
             }
         } catch (err) {
             await appAlert("La vérification a échoué. Réessayez dans quelques instants ou contactez le support.", { isWarning: true, title: 'Vérification impossible' });
@@ -94,7 +94,7 @@ export default function InscriptionPage() {
                     <div className="pending-icon" style={{ fontSize: '48px', marginBottom: '16px' }}>🛡️</div>
                     <h1 style={{ fontSize: '24px', fontWeight: '800', color: '#0F172A', marginBottom: '12px' }}>Accès réservé</h1>
                     <p style={{ fontSize: '15px', color: '#64748B', lineHeight: '1.6', marginBottom: '24px' }}>
-                        Cette page sert à créer l’accès des clients ayant souscrit. Indiquez l’adresse e-mail utilisée lors de votre paiement pour continuer.
+                        Cette page sert à créer l’accès des clients inscrits. Indiquez l’adresse e-mail utilisée lors de votre inscription pour continuer.
                     </p>
                     
                     {!showFallback ? (
@@ -103,14 +103,14 @@ export default function InscriptionPage() {
                                 Choisir un forfait
                             </button>
                             <button className="btn-outline" onClick={() => setShowFallback(true)} style={{ width: '100%', padding: '12px', background: 'transparent', border: '1px solid #E2E8F0', borderRadius: '8px', cursor: 'pointer' }}>
-                                J'ai déjà payé : vérifier mon e-mail
+                                Je suis déjà inscrit : vérifier mon e-mail
                             </button>
                         </>
                     ) : (
                         <form onSubmit={handleVerifyPayment}>
                             <input 
                                 type="email" 
-                                placeholder="Votre adresse e-mail de paiement" 
+                                placeholder="Votre adresse e-mail d’inscription" 
                                 required
                                 value={fallbackEmail}
                                 onChange={e => setFallbackEmail(e.target.value)}

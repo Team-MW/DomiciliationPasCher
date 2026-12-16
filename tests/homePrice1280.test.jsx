@@ -22,12 +22,11 @@ describe('accueil : 12,80 € partout', () => {
         expect(PLAN_CATALOG.essentiel.ht).toBe(16);
     });
 
-    it('compteur, carte hero, bandeau prix, footer, titre et SEO : 12,80 € dans les 3 langues', () => {
+    it('compteur, bandeau prix, footer, titre et SEO : 12,80 € dans les 3 langues', () => {
         for (const [lang, t] of Object.entries({ fr, en, ru })) {
             const twelve = lang === 'en' ? '12.80' : '12,80';
             expect(t.home.stats[0].target, lang).toBe(12.8);
             expect(t.home.stats[0].decimals, lang).toBe(2);
-            expect(t.home.heroCard.priceValue, lang).toBe(twelve);
             expect(nbsp(t.home.pricing.descHighlight), lang).toContain(twelve);
             expect(t.home.pricing.annualNote, lang).toContain('{yearly}');
             expect(nbsp(t.home.hero.priceNote), lang).not.toMatch(/16/);

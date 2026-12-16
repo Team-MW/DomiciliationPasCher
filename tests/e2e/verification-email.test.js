@@ -84,6 +84,33 @@ describe('Déblocage « email non vérifié » par code', () => {
         expect(ext.updates).toHaveLength(1);
     });
 
+    it('écran rechargé (retour de l’app mail) : l’envoi automatique garde le code déjà envoyé ; « Renvoyer » en crée un nouveau', async () => {
+        makeUser('user_reload', 'reload@gmail.com');
+        const first = await call('user_reload', 'sendEmailVerificationCode', { onlyIfNone: true });
+        expect(first.result).toMatchObject({ sent: true });
+        const firstCode = codeFromMail();
+        // 2e ouverture de l'écran, même 2 minutes après : aucun nouvel email, le 1er code reste bon.
+        const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 60 * 1000);
+        const again = await call('user_reload', 'sendEmailVerificationCode', { onlyIfNone: true });
+        expect(again.result).toMatchObject({ pending: true, email: 're•••@gmail.com' });
+        expect(ext.outbox).toHaveLength(1);
+        nowSpy.mockRestore();
+        expect((await call('user_reload', 'confirmEmailVerificationCode', firstCode)).result).toEqual({ verified: true });
+    });
+
+    it('« Renvoyer » (sans option) après 45 s : nouveau code, l’ancien ne marche plus', async () => {
+        makeUser('user_resend', 'resend@gmail.com');
+        await call('user_resend', 'sendEmailVerificationCode', { onlyIfNone: true });
+        const oldCode = codeFromMail();
+        const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60 * 1000);
+        await call('user_resend', 'sendEmailVerificationCode');
+        expect(ext.outbox).toHaveLength(2);
+        const newCode = codeFromMail();
+        if (newCode !== oldCode) expect((await call('user_resend', 'confirmEmailVerificationCode', oldCode)).code).toBe(400);
+        expect((await call('user_resend', 'confirmEmailVerificationCode', newCode)).result).toEqual({ verified: true });
+        nowSpy.mockRestore();
+    });
+
     it('le bouton « Rafraîchir » ne reste pas bloqué : un compte vérifié est reconnu tout de suite (pas de cache d’échec)', async () => {
         makeUser('user_a', 'a@x.fr');
         expect((await call('user_a', 'getMyAccount', {})).code).toBe(403);

@@ -128,13 +128,7 @@ export default {
     ],
 
     heroCard: {
-      title: 'Votre adresse professionnelle',
-      subtitle: 'Attestation sous 24 h',
-      badge: 'Actif',
-      cities: ['Toulouse'],
-      priceLabel: 'À partir de',
-      priceValue: '12,80',
-      priceUnit: '€ HT/mois',
+      illustrationAlt: 'Immeuble de bureaux du centre de domiciliation à Toulouse',
       float1: {
         title: "Durée d'inscription",
         value: 'Moins de 5 minutes',
@@ -352,7 +346,7 @@ export default {
       warningTitle: '⚠️ Étape obligatoire',
       warningText:
         "Pour obtenir votre attestation de domiciliation (indispensable pour immatriculer votre entreprise au greffe) et suivre votre courrier, créez dès maintenant votre espace client.",
-      info: "Cette étape prend moins d'une minute : elle relie votre inscription à votre compte client, où vous déposerez vos justificatifs.",
+      info: "Cette étape prend moins d'une minute : elle relie votre inscription à votre compte client.",
       cta: 'Créer mon espace client',
       pendingSubtitle: "Carte enregistrée, dossier en cours d’enregistrement",
       checkingTitle: "Vérification de votre paiement…",

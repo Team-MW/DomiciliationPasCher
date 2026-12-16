@@ -41,16 +41,16 @@ describe('Création d’accès d’un client qui vient de payer (cas William)', 
     it('email sans souscription : pas de formulaire, saisie de l’adresse proposée (email prérempli)', async () => {
         svc.checkPaymentStatus.mockResolvedValue(false);
         open('?email=inconnu%40x.fr');
-        await waitFor(() => expect(screen.getByPlaceholderText(/adresse e-mail de paiement/i)).toBeInTheDocument());
-        expect(screen.getByPlaceholderText(/adresse e-mail de paiement/i).value).toBe('inconnu@x.fr');
+        await waitFor(() => expect(screen.getByPlaceholderText(/adresse e-mail d’inscription/i)).toBeInTheDocument());
+        expect(screen.getByPlaceholderText(/adresse e-mail d’inscription/i).value).toBe('inconnu@x.fr');
         expect(screen.queryByTestId('clerk-signup')).toBeNull();
     });
 
     it('vérification manuelle (« J’ai déjà payé ») : ouvre le formulaire si le paiement est trouvé', async () => {
         svc.checkPaymentStatus.mockResolvedValue(true);
         open('');
-        fireEvent.click(screen.getByText(/J'ai déjà payé/i));
-        fireEvent.change(screen.getByPlaceholderText(/adresse e-mail de paiement/i), { target: { value: 'william.rouzee@icloud.com' } });
+        fireEvent.click(screen.getByText(/Je suis déjà inscrit/i));
+        fireEvent.change(screen.getByPlaceholderText(/adresse e-mail d’inscription/i), { target: { value: 'william.rouzee@icloud.com' } });
         fireEvent.click(screen.getByRole('button', { name: /Vérifier et accéder/i }));
         expect(await screen.findByTestId('clerk-signup')).toBeInTheDocument();
     });
@@ -59,8 +59,8 @@ describe('Création d’accès d’un client qui vient de payer (cas William)', 
         svc.checkPaymentStatus.mockResolvedValue(true);
         const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
         open('');
-        fireEvent.click(screen.getByText(/J'ai déjà payé/i));
-        fireEvent.change(screen.getByPlaceholderText(/adresse e-mail de paiement/i), { target: { value: 'a@b.fr' } });
+        fireEvent.click(screen.getByText(/Je suis déjà inscrit/i));
+        fireEvent.change(screen.getByPlaceholderText(/adresse e-mail d’inscription/i), { target: { value: 'a@b.fr' } });
         fireEvent.click(screen.getByRole('button', { name: /Vérifier et accéder/i }));
         expect(await screen.findByTestId('clerk-signup')).toBeInTheDocument();
         spy.mockRestore();

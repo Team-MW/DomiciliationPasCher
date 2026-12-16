@@ -50,13 +50,20 @@ async function loadPrimary(userId) {
     return { clerk, clerkUser, primary, email: String(primary.emailAddress).trim().toLowerCase() };
 }
 
-export async function sendEmailVerificationCode({ conn, sendEmail }, userId) {
+/**
+ * @param {{ onlyIfNone?: boolean }} options `onlyIfNone` : envoi AUTOMATIQUE à l'ouverture de l'écran. Si un code encore valable
+ * a déjà été envoyé à cette adresse, on n'en génère pas un autre (le code du premier email cessait de marcher à chaque
+ * rechargement de la page, fréquent sur mobile au retour de l'application mail). Le bouton « Renvoyer » envoie, lui, un nouveau code.
+ */
+export async function sendEmailVerificationCode({ conn, sendEmail }, userId, options = {}) {
     const { clerkUser, primary, email } = await loadPrimary(userId);
     if (primary.verification?.status === 'verified') return { alreadyVerified: true, email: maskEmail(email) };
     await ensureTable(conn);
 
     const now = Date.now();
     const row = (await conn.execute('SELECT * FROM email_verifications WHERE user_id = ?', [userId])).rows?.[0];
+    const stillValid = row && row.email === email && Number(row.expires_at) - now > 60 * 1000 && Number(row.attempts) < MAX_ATTEMPTS;
+    if (options?.onlyIfNone === true && stillValid) return { pending: true, email: maskEmail(email) };
     if (row && now - Number(row.last_sent_at) < MIN_RESEND_MS) {
         throw new VerificationError(429, 'Un code vient d’être envoyé. Patientez une minute avant d’en demander un autre (pensez à vérifier les courriers indésirables).');
     }

@@ -2738,3 +2738,97 @@ select.ec-input {
 .ec-sidebar-legal { display: flex; gap: 6px; justify-content: center; padding: 0 0 10px; font-size: 12.5px; color: #94A3B8; }
 .ec-sidebar-legal a { color: #64748B; text-decoration: underline; text-underline-offset: 2px; }
 .ec-sidebar-legal a:hover { color: #1A56DB; }
+
+
+/* ── Barre de navigation fixe en bas, mobile uniquement (audit du 10/12/2026, 3.5) ── */
+.ec-bottom-nav {
+    display: none;
+}
+
+@media (max-width: 768px) {
+    .ec-bottom-nav {
+        display: flex;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 90; /* sous le menu latéral ouvert (100) et son voile (99) */
+        background: #ffffff;
+        border-top: 1px solid var(--ec-border);
+        box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.06);
+        padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+    }
+
+    .ec-bottom-nav-item {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+        padding: 6px 2px;
+        background: none;
+        border: none;
+        border-radius: 10px;
+        color: var(--ec-text-sub);
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .ec-bottom-nav-item > span:last-child {
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .ec-bottom-nav-item.is-active {
+        color: #2563eb;
+        background: #eff6ff;
+    }
+
+    .ec-bottom-nav-icon {
+        position: relative;
+        display: inline-flex;
+        width: 22px;
+        height: 22px;
+    }
+
+    .ec-bottom-nav-icon svg {
+        width: 22px;
+        height: 22px;
+    }
+
+    .ec-bottom-nav-badge {
+        position: absolute;
+        top: -6px;
+        right: -10px;
+        min-width: 16px;
+        height: 16px;
+        padding: 0 4px;
+        border-radius: 99px;
+        background: #ef4444;
+        color: #ffffff;
+        font-size: 10px;
+        line-height: 16px;
+        text-align: center;
+    }
+
+    .ec-bottom-nav-dot {
+        position: absolute;
+        top: -2px;
+        right: -4px;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #f59e0b;
+    }
+
+    /* Le contenu ne passe pas sous la barre. */
+    .ec-main {
+        padding-bottom: calc(88px + env(safe-area-inset-bottom));
+    }
+}

@@ -11,11 +11,12 @@ export default function EmailVerifyPanel({ t, onVerified }) {
     const [error, setError] = useState('');
     const [sentTo, setSentTo] = useState('');
 
-    const send = async () => {
+    // auto = envoi à l'ouverture de l'écran : réutilise le code déjà envoyé s'il est encore valable (pas de nouveau code à chaque rechargement).
+    const send = async ({ auto = false } = {}) => {
         setError('');
         setStep('sending');
         try {
-            const res = await callDataApi('sendEmailVerificationCode', []);
+            const res = await callDataApi('sendEmailVerificationCode', auto ? [{ onlyIfNone: true }] : []);
             if (res?.alreadyVerified) { onVerified(); return; }
             setSentTo(res?.email || '');
             setStep('sent');
@@ -59,7 +60,7 @@ export default function EmailVerifyPanel({ t, onVerified }) {
                     return;
                 } catch { /* preuve d'une autre adresse : on passe au code */ }
             }
-            send();
+            send({ auto: true });
         })();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -77,10 +78,10 @@ export default function EmailVerifyPanel({ t, onVerified }) {
                         style={{ padding: '12px 14px', borderRadius: 10, border: '1px solid #cbd5e1', fontSize: 18, textAlign: 'center', letterSpacing: 6 }}
                     />
                     <button type="submit" className="ecs-btn ecs-btn-primary" disabled={step === 'checking' || code.replace(/\s/g, '').length < 6}>{t('espaceClient.shell.verifyConfirm')}</button>
-                    <button type="button" className="ecs-btn ecs-btn-ghost" onClick={send}>{t('espaceClient.shell.verifyResend')}</button>
+                    <button type="button" className="ecs-btn ecs-btn-ghost" onClick={() => send()}>{t('espaceClient.shell.verifyResend')}</button>
                 </form>
             ) : (
-                <button type="button" className="ecs-btn ecs-btn-primary" onClick={send} disabled={step === 'sending'}>{t('espaceClient.shell.verifySend')}</button>
+                <button type="button" className="ecs-btn ecs-btn-primary" onClick={() => send()} disabled={step === 'sending'}>{t('espaceClient.shell.verifySend')}</button>
             )}
             {error && <p role="alert" style={{ margin: 0, color: '#b91c1c', fontSize: 14 }}>{error}</p>}
         </div>

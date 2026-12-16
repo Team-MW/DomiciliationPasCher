@@ -10,6 +10,30 @@ if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
     );
 }
 
+/** Limites sûres des navigateurs : surface (Safari iOS ≈ 16,7 Mpx) et hauteur (Chrome/Firefox 32 767 px). */
+export const MAX_CANVAS_PIXELS = 15_000_000;
+export const MAX_CANVAS_HEIGHT = 15_000;
+
+/**
+ * Échelle de rendu adaptée au document : nette pour 1 ou 2 pages (jusqu'à 3×), réduite pour un long document afin que
+ * l'image finale reste sous les limites des navigateurs (avant : échelle fixe 3 → au-delà de 3-4 pages, échec sur iPhone,
+ * et le client lisait « Vérifiez votre connexion »).
+ * @param {number} maxWidth1 largeur maximale des pages à l'échelle 1 (points PDF)
+ * @param {number} sumHeight1 somme des hauteurs des pages à l'échelle 1
+ */
+export function adaptiveScale(maxWidth1, sumHeight1) {
+    if (!(maxWidth1 > 0) || !(sumHeight1 > 0)) return 1;
+    return Math.max(0.6, Math.min(3, MAX_CANVAS_HEIGHT / sumHeight1, Math.sqrt(MAX_CANVAS_PIXELS / (maxWidth1 * sumHeight1))));
+}
+
+/** Erreur de conversion d'un PDF (document trop long ou illisible) : à distinguer d'une coupure réseau. */
+export class PdfConversionError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'PdfConversionError';
+    }
+}
+
 export const convertPdfToPng = async (file) => {
     try {
         const arrayBuffer = await file.arrayBuffer();
@@ -27,9 +51,19 @@ export const convertPdfToPng = async (file) => {
         let maxWidth = 0;
         const gap = 60; // Espace entre les pages
         
+        const loaded = [];
+        let maxWidth1 = 0;
+        let sumHeight1 = 0;
         for (let i = 1; i <= numPages; i++) {
             const page = await pdf.getPage(i);
-            const viewport = page.getViewport({ scale: 3.0 });
+            const v1 = page.getViewport({ scale: 1 });
+            loaded.push(page);
+            sumHeight1 += v1.height;
+            if (v1.width > maxWidth1) maxWidth1 = v1.width;
+        }
+        const scale = adaptiveScale(maxWidth1 + 40, sumHeight1 + 20 * (numPages + 1));
+        for (const page of loaded) {
+            const viewport = page.getViewport({ scale });
             pages.push({ page, viewport });
             totalHeight += viewport.height;
             if (viewport.width > maxWidth) maxWidth = viewport.width;
@@ -38,11 +72,15 @@ export const convertPdfToPng = async (file) => {
         // Ajouter de l'espace pour les marges/gaps
         totalHeight += gap * (numPages + 1);
         maxWidth += gap * 2;
+        if (maxWidth * totalHeight > MAX_CANVAS_PIXELS * 1.1 || totalHeight > MAX_CANVAS_HEIGHT * 1.1) {
+            throw new PdfConversionError('Document trop long pour être converti');
+        }
 
         const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(maxWidth);
+        canvas.height = Math.ceil(totalHeight);
         const context = canvas.getContext('2d');
-        canvas.width = maxWidth;
-        canvas.height = totalHeight;
+        if (!context) throw new PdfConversionError('Image trop grande pour ce navigateur');
 
         // Fond gris comme un vrai visualiseur PDF
         context.fillStyle = '#f1f5f9';
@@ -86,20 +124,22 @@ export const convertPdfToPng = async (file) => {
             currentY += p.viewport.height + gap;
         }
 
+        // JPEG de bonne qualité : bien plus léger qu'un PNG (un scan en PNG dépassait la taille d'envoi autorisée).
         return new Promise((resolve, reject) => {
             canvas.toBlob((blob) => {
                 if (!blob) {
-                    reject(new Error("Erreur de rendu"));
+                    reject(new PdfConversionError("Erreur de rendu"));
                     return;
                 }
-                const pngFile = new File([blob], file.name.replace(/\.pdf$/i, '.png'), {
-                    type: 'image/png'
+                const imageFile = new File([blob], file.name.replace(/\.pdf$/i, '.jpg'), {
+                    type: 'image/jpeg'
                 });
-                resolve(pngFile);
-            }, 'image/png'); // Qualité max par défaut pour PNG
+                resolve(imageFile);
+            }, 'image/jpeg', 0.85);
         });
     } catch (error) {
         console.error("PDF Converter Error:", error);
-        throw new Error("Erreur conversion : " + error.message);
+        if (error instanceof PdfConversionError) throw error;
+        throw new PdfConversionError("Erreur conversion : " + error.message);
     }
 };

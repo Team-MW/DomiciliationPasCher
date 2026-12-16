@@ -94,12 +94,17 @@ describe('carte d’abord par les points d’entrée HTTP', () => {
     it('validation avec carte refusée : rien n’est créé ; le client enregistre une autre carte via /api/checkout', async () => {
         ext.behavior = 'declined';
         const r = await data('admin', 'traiterDemande', demandeId);
-        expect(r.code).toBeGreaterThanOrEqual(400);
+        // L'admin lit la cause (avant : « Erreur serveur, réessayez plus tard »)
+        expect(r.code).toBe(409);
+        expect(r.error).toMatch(/Carte refusée par la banque \(carte expirée\)\. Rien n'a été prélevé/);
         expect(rows('SELECT COUNT(*) AS n FROM clients')[0].n).toBe(0);
         expect(ext.outbox.some((m) => m.to === EMAIL && /moyen de paiement valide/.test(m.subject))).toBe(true);
 
         // Nouvelle carte : la demande est « en attente » avec carte enregistrée → session setup acceptée
-        const again = await call(checkout, { body: { interval: 'month', metadata: { demande_id: demandeId } } });
+        // Remplacement de carte : refusé sans connexion et à un autre compte, accepté pour le titulaire
+        expect((await call(checkout, { body: { interval: 'month', metadata: { demande_id: demandeId } } })).code).toBe(401);
+        expect((await call(checkout, { who: 'pirate', body: { interval: 'month', metadata: { demande_id: demandeId } } })).code).toBe(403);
+        const again = await call(checkout, { who: 'client', body: { interval: 'month', metadata: { demande_id: demandeId } } });
         expect(again.code).toBe(200);
         expect(ext.sessions.at(-1).params.mode).toBe('setup');
         expect((await webhookSetup(demandeId, 'cs_done_2', 'seti_2')).code).toBe(200);
@@ -124,7 +129,7 @@ describe('carte d’abord par les points d’entrée HTTP', () => {
         const approval = ext.outbox.find((m) => m.to === EMAIL && /validé/.test(m.subject));
         expect(approval.text).toMatch(/Le premier paiement de 19,20 € TTC/);
         // Après validation, plus de remplacement de carte possible par ce chemin
-        expect((await call(checkout, { body: { interval: 'month', metadata: { demande_id: demandeId } } })).code).toBe(400);
+        expect((await call(checkout, { who: 'client', body: { interval: 'month', metadata: { demande_id: demandeId } } })).code).toBe(400);
     });
 
     it('refus par l’admin d’un autre dossier : carte détachée, aucun abonnement, email de refus', async () => {

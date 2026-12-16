@@ -1,9 +1,13 @@
 import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Icons } from './Icons';
+import FirmaSigningModal from './FirmaSigningModal';
+import { useFirmaSignature } from './useFirmaSignature';
+import { downloadFirmaSignedContract } from '../../../utils/firmaApi';
+import { FIRMA_DOC_URL, isFirmaSignedContract } from '../../../../shared/firmaContract.js';
 import { adminDataService } from '../../../services/adminDataService';
 import { fetchWithRetry } from '../../../utils/api';
-import { uploadFile } from '../../../utils/cloudinary';
+import { ACCEPTED_DOCUMENT_TYPES, isAcceptedDocument, isPdfFile, storeDocumentFile } from '../../../utils/documentFiles';
 import { generateAttestationPdf, generateContratPdf, generateSignedContratBlob, generateSignedProcurationBlob } from '../../../utils/pdfGenerator';
 import SignatureModal from '../../../components/SignatureModal/SignatureModal';
 import AddressAutocomplete from '../../../components/AddressAutocomplete/AddressAutocomplete';
@@ -14,8 +18,10 @@ import { appAlert, appConfirm } from '../../../components/AppDialog/dialogApi';
 /** Documents fournis par le Domiciliataire (public/documents/). */
 const REF_DOCS = { cgv: '/documents/CGV_domiciliation.pdf', contract: '/documents/Contrat_domiciliation_modele.pdf' };
 import { sendAdminDocumentUploadedEmail } from '../../../utils/emailService';
-import { defaultProcurationForm, validateProcurationForm, normalizeProcurationData, todayIso } from '../../../../shared/procuration.js';
+import { defaultProcurationForm, validateProcurationForm, normalizeProcurationData, todayIso, procurationNeedsDeposit } from '../../../../shared/procuration.js';
 import { DOMICILIATION_ADDRESS_ONE_LINE } from '../../../../shared/company.js';
+import { firstPaymentPending } from '../../../../shared/dossierGate.js';
+import { computeMissingDocuments } from '../../../../shared/documentRequest.js';
 
 
 /**
@@ -23,19 +29,11 @@ import { DOMICILIATION_ADDRESS_ONE_LINE } from '../../../../shared/company.js';
  * au-delà d'environ 1 Mo le serveur refuse. On le dit AVANT l'envoi, avec la marche à suivre.
  */
 export const PDF_MAX_BYTES = 1_000_000;
-const isPdfTooLarge = (file) => (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) && file.size > PDF_MAX_BYTES;
+const isPdfTooLarge = (file) => isPdfFile(file) && file.size > PDF_MAX_BYTES;
 
 /** Nom du signataire : celui de la fiche (jamais un « Client » inventé). */
 const signerNameOf = (clientData) => getContractLegalFields(clientData).cName || clientData?.name || '';
 
-const blobToBase64 = (blob) => {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-    });
-};
 
 const SAFE_DOC_MIME = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/jpg']);
 
@@ -105,6 +103,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
     const [showProcurationForm, setShowProcurationForm] = useState(false);
     const [showProcurationSignModal, setShowProcurationSignModal] = useState(false);
     const [showApprovalModal, setShowApprovalModal] = useState(false);
+    const [approvalReason, setApprovalReason] = useState('pending');
     const [procSignStatus, setProcSignStatus] = useState(null);
     const [isUploadingKbis, setIsUploadingKbis] = useState(false);
     const [localKbisUrl, setLocalKbisUrl] = useState(null);
@@ -122,37 +121,104 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
     });
 
     const parsedExtraInfo = useMemo(() => parseExtraInfo(clientData?.extra_info), [clientData]);
-    const hasKbis = !!(parsedExtraInfo.kbisUrl || localKbisUrl);
+    // Kbis fourni : dans la fiche (bouton dédié) OU déposé comme document (même règle que le serveur et le tableau de bord).
+    const hasKbis = Boolean(localKbisUrl) || computeMissingDocuments(['kbis'], { extra: parsedExtraInfo, documents }).length === 0;
 
+    /** Preuve de signature à réimprimer sur un PDF signé regénéré (avant : chaque retéléchargement la perdait). */
+    const signatureProofFor = async (kind) => {
+        const stored = kind === 'contract' ? parsedExtraInfo.contractSignProof : parsedExtraInfo.procurationSignProof;
+        if (stored) return stored;
+        try {
+            return await adminDataService.getSignatureProof(clientData.id, kind === 'contract' ? 'contrat_domiciliation' : 'procuration_postale');
+        } catch {
+            return null;
+        }
+    };
+
+    // Dossier validé (dépôt de pièces, consultation, lecture du contrat vierge).
     const checkApproval = () => {
         if (clientData?.isTemporary || clientData?.status === 'en_attente_validation') {
+            setApprovalReason('pending');
+            setShowApprovalModal(true);
+            return false;
+        }
+        return true;
+    };
+    // Signature du contrat, procuration, attestation : dossier validé ET premier paiement encaissé (question 1 de l'audit,
+    // y compris pour un dossier créé à la main par l'admin). Le serveur refuse aussi la signature dans ce cas.
+    const checkLegalAccess = () => {
+        if (!checkApproval()) return false;
+        if (firstPaymentPending(parsedExtraInfo)) {
+            setApprovalReason('payment');
             setShowApprovalModal(true);
             return false;
         }
         return true;
     };
 
+    // Signature via Firma (fenêtre sécurisée) quand le serveur l'active ; sinon la signature actuelle, inchangée.
+    const firma = useFirmaSignature({
+        clientData,
+        extra: parsedExtraInfo,
+        lang,
+        t,
+        setClientData,
+        setDocuments,
+        onApprovalNeeded: (reason) => { setApprovalReason(reason); setShowApprovalModal(true); },
+        onLegalFieldsMissing: () => openLegalForm(),
+    });
+
+    /** Contrat scellé Firma : copie stockée par le serveur, jamais regénérée dans le navigateur. */
+    const handleFirmaDownload = async () => {
+        if (!checkLegalAccess()) return;
+        if (downloadingDocId) return;
+        setDownloadingDocId('contrat-signe');
+        try {
+            await downloadFirmaSignedContract(clientData.id, `Contrat_Signe_${clientData.company || clientData.id}.pdf`);
+        } catch (err) {
+            console.error('Téléchargement du contrat scellé :', err?.status ?? '', err?.code || '');
+            appAlert(t('espaceClient.docs.firmaDownloadError').replace('{message}', err?.message || t('espaceClient.docs.unknownError')));
+        } finally {
+            setDownloadingDocId(null);
+        }
+    };
+
     const handleViewStoredDoc = (url, filename) => {
+        if (url === FIRMA_DOC_URL) {
+            handleFirmaDownload();
+            return;
+        }
         if (!openStoredDocument(url, filename)) {
             appAlert(t('espaceClient.docs.viewUnavailable'));
         }
     };
 
     const openLegalOrSign = () => {
-        if (!checkApproval()) return;
+        if (!checkLegalAccess()) return;
         const fields = getContractLegalFields(clientData);
         if (fields.missing.length === 0) {
             if (isSaving) return;
+            if (firma.active) {
+                setShowSignModal(false);
+                firma.begin();
+                return;
+            }
             setShowSignModal(true);
             return;
         }
+        openLegalForm();
+    };
+
+    /** Formulaire des informations légales du contrat, pré-rempli avec la fiche. */
+    const openLegalForm = () => {
+        const fields = getContractLegalFields(clientData);
         setLegalError('');
         setLegalForm({
             prenom: fields.prenom,
             nom: fields.nom,
             company: fields.compName,
             address: fields.address,
-            nationalite: fields.nationalite || 'Française',
+            nationalite: /^(autre \(ue\)|hors ue)$/i.test(String(fields.nationalite || '').trim()) ? '' : (fields.nationalite || 'Française'),
             qualite: fields.qualite || 'Gérant',
             dateNaissance: fields.dateNaissance,
             lieuNaissance: fields.lieuNaissance,
@@ -172,6 +238,11 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
         const lieuNaissance = legalForm.lieuNaissance.trim();
         if (!prenom || !nom || !company || !address || !nationalite || !qualite || !dateNaissance || !lieuNaissance) {
             setLegalError(t('espaceClient.docs.legalRequired'));
+            return;
+        }
+        // Même règle que le tunnel : jamais « de nationalité Hors UE » dans le contrat.
+        if (/^(autre \(ue\)|hors ue)$/i.test(nationalite)) {
+            setLegalError(t('espaceClient.docs.legalNationalityPrecise'));
             return;
         }
         setLegalSaving(true);
@@ -198,7 +269,8 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                 }));
             }
             setShowLegalModal(false);
-            setShowSignModal(true);
+            if (firma.active) firma.begin();
+            else setShowSignModal(true);
         } catch (err) {
             console.error(err);
             setLegalError(t('espaceClient.docs.legalSaveError'));
@@ -219,6 +291,11 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
     const handleKbisUpload = async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        if (!isAcceptedDocument(file)) {
+            e.target.value = '';
+            await appAlert(t('espaceClient.docs.formatNotAllowed'), { isWarning: true });
+            return;
+        }
         if (isPdfTooLarge(file)) {
             e.target.value = '';
             await appAlert(t('espaceClient.docs.pdfTooLarge'));
@@ -226,18 +303,8 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
         }
         setIsUploadingKbis(true);
         try {
-            const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-            let finalUrl = '';
-            let finalName = isPdf ? 'Extrait KBIS.pdf' : 'Extrait KBIS.png';
-
-            if (isPdf) {
-                console.log("Traitement direct du KBIS PDF (sans Cloudinary)...");
-                finalUrl = await blobToBase64(file);
-            } else {
-                console.log("Upload du KBIS PNG vers Cloudinary...");
-                const res = await uploadFile(file, { folder: 'kbis' });
-                finalUrl = res.secure_url;
-            }
+            const finalName = isPdfFile(file) ? 'Extrait KBIS.pdf' : 'Extrait KBIS.png';
+            const finalUrl = await storeDocumentFile(file, 'kbis');
 
             const docData = await adminDataService.addDocument(clientData.id, {
                 name: finalName,
@@ -279,7 +346,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
 
     /** Le client déclare avoir remis (ou pas encore) le formulaire au guichet : la date est posée par le serveur. */
     const handleMarkDeposited = async (deposited) => {
-        if (!checkApproval()) return;
+        if (!checkLegalAccess()) return;
         setDepositStatus('saving');
         try {
             const response = await fetchWithRetry('/api/update-client-extra', {
@@ -308,6 +375,8 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
     }, [clientData]);
 
     const isSigned = !!(signatureInfo?.contractSigned || signedUrl);
+    // Contrat signé via Firma : PDF scellé stocké par le serveur (jamais regénéré à partir d'une image de signature).
+    const isFirmaSigned = isFirmaSignedContract(signatureInfo);
     // Prioritize local generation over Cloudinary URL to avoid 401 HTTP issues
     const contractUrl = (signedUrl === '#local-signature' || localSignatureUrl || signatureInfo?.contractSignatureUrl) ? '#local-signature' : (signedUrl || signatureInfo?.contractSignedUrl);
     const signedAt = signatureInfo?.contractSignedAt;
@@ -337,7 +406,13 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
     const confirmFileUpload = async () => {
         if (!fileToName) return;
         const originalFile = fileToName;
-        // Contrôle AVANT le verrou : un PDF trop lourd laissait le bouton « Transfert… » bloqué jusqu'au rechargement.
+        // Contrôles AVANT le verrou : un PDF trop lourd laissait le bouton « Transfert… » bloqué jusqu'au rechargement.
+        if (!isAcceptedDocument(originalFile)) {
+            setFileToName(null);
+            setCustomFileName('');
+            await appAlert(t('espaceClient.docs.formatNotAllowed'), { isWarning: true });
+            return;
+        }
         if (isPdfTooLarge(originalFile)) {
             setFileToName(null);
             setCustomFileName('');
@@ -356,17 +431,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
         setCustomFileName('');
 
         try {
-            const isPdf = originalFile.type === 'application/pdf' || originalFile.name.toLowerCase().endsWith('.pdf');
-            let finalUrl = '';
-
-            if (isPdf) {
-                console.log("Traitement direct du PDF client (sans Cloudinary)...");
-                finalUrl = await blobToBase64(originalFile);
-            } else {
-                console.log("Upload du fichier image vers Cloudinary...");
-                const info = await uploadFile(originalFile, { folder: `clients/${clientData.id}/Documents` });
-                finalUrl = info.secure_url;
-            }
+            const finalUrl = await storeDocumentFile(originalFile, `clients/${clientData.id}/Documents`);
 
             await adminDataService.addDocument(clientData.id, {
                 name: finalName,
@@ -387,7 +452,18 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
         }
     };
 
-    const handleSigned = async (signatureDataUrl) => {
+    /** 409 FIRMA_REQUIRED du serveur : la signature du contrat passe par Firma (jamais une erreur générique). */
+    const throwIfFirmaRequired = async (res) => {
+        if (res?.status !== 409) return;
+        const body = await (typeof res.clone === 'function' ? res.clone() : res).json().catch(() => null);
+        if (body?.code === 'FIRMA_REQUIRED') {
+            const err = new Error(body.error || 'FIRMA_REQUIRED');
+            err.code = 'FIRMA_REQUIRED';
+            throw err;
+        }
+    };
+
+    const handleSigned = async (signatureDataUrl, signMeta = {}) => {
         setShowSignModal(false);
         setIsSaving(true);
         setSignStatus('loading');
@@ -408,32 +484,26 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                     signeeEmail: clientData.email || ''
                 })
             });
+            await throwIfFirmaRequired(logRes);
             if (!logRes.ok) throw new Error(`Erreur logs de signature: ${logRes.status}`);
             const signProof = await logRes.json();
 
-            step = 'Génération et Upload du Contrat PDF';
-            console.log("Génération du contrat...");
+            step = 'Génération du contrat PDF';
+            // Générer le PDF AVANT d'enregistrer la signature : un contrat impossible à produire n'est jamais « signé ».
+            // Il n'est pas stocké (Cloudinary ne reçoit que des images) : il est regénéré à chaque téléchargement
+            // depuis la signature enregistrée, avec le texte figé à la signature (contract_snapshot).
             const pdfBlob = await generateSignedContratBlob(clientData, signatureDataUrl, signProof);
-            const pdfFile = new File([pdfBlob], `Contrat_Signe_${clientData.id}.pdf`, { type: 'application/pdf' });
-
-            let finalUrl = '#local-signature';
-            let fileSizeStr = 'Généré à la volée';
-
-            try {
-                console.log("Upload du contrat sur Cloudinary...");
-                const uploadRes = await uploadFile(pdfFile, { folder: `clients/${clientData.id}/Contrats` });
-                finalUrl = uploadRes.secure_url;
-                fileSizeStr = (pdfFile.size / 1024).toFixed(0) + ' KB';
-            } catch (upErr) {
-                console.warn("Upload Cloudinary bloqué pour le PDF, on utilise la méthode locale.", upErr);
-            }
+            const finalUrl = '#local-signature';
+            const fileSizeStr = `${(pdfBlob.size / 1024).toFixed(0)} KB`;
 
             step = 'Sauvegarde base de données';
             const extraInfo = {
                 contractSigned: true,
                 contractSignedAt: new Date().toISOString(),
                 contractSignatureUrl: signatureDataUrl,
-                contractSignedUrl: finalUrl
+                contractSignedUrl: finalUrl,
+                // Case « J'ai lu et j'accepte le contrat et ses annexes » : le serveur enregistre la date et l'heure.
+                contractAccepted: signMeta?.accepted === true,
             };
 
             const response = await fetchWithRetry('/api/update-client-extra', {
@@ -441,6 +511,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ clientId: clientData.id, extraInfo })
             });
+            await throwIfFirmaRequired(response);
             if (!response.ok) throw new Error(`API error: ${response.status}`);
             const updatedExtra = await response.json();
             // Le serveur peut avoir filtré la signature (preuve absente) tout en répondant 200 : on ne dit pas « signé » à tort.
@@ -488,6 +559,15 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
             }
 
         } catch (err) {
+            if (err?.code === 'FIRMA_REQUIRED') {
+                // Firma est actif sur le serveur (état lu trop tard ou illisible) : rien n'a été enregistré. L'état est relu
+                // et la fenêtre de signature sécurisée s'ouvre si possible ; sinon « momentanément indisponible ».
+                setSignStatus(null);
+                const canOpen = await firma.recheckAfterFirmaRequired();
+                if (canOpen) firma.begin();
+                else appAlert(t('espaceClient.docs.firmaUnavailable'));
+                return;
+            }
             console.error('Erreur signature:', err);
             window.lastSignError = `[${step}] ` + (err.message || String(err));
             setSignStatus('error');
@@ -530,23 +610,12 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
             if (!logRes.ok) throw new Error(`Erreur logs de signature: ${logRes.status}`);
             const signProof = await logRes.json();
 
-            step = 'Génération et Upload de la Procuration';
-            console.log("Génération de la procuration...");
+            step = 'Génération de la procuration PDF';
+            // Comme le contrat : jamais stockée sur Cloudinary, regénérée à chaque téléchargement depuis la signature.
             const procurationData = normalizeProcurationData(procurationFormData);
             const pdfBlob = await generateSignedProcurationBlob(clientData, signatureDataUrl, procurationData, signProof);
-            const pdfFile = new File([pdfBlob], `Procuration_${clientData.id}.pdf`, { type: 'application/pdf' });
-
-            let finalUrl = '#local-procuration';
-            let fileSizeStr = 'Généré à la volée';
-
-            try {
-                console.log("Upload de la procuration sur Cloudinary...");
-                const uploadRes = await uploadFile(pdfFile, { folder: `clients/${clientData.id}/Documents` });
-                finalUrl = uploadRes.secure_url;
-                fileSizeStr = (pdfFile.size / 1024).toFixed(0) + ' KB';
-            } catch (upErr) {
-                console.warn("Upload Cloudinary bloqué pour le PDF de procuration.", upErr);
-            }
+            const finalUrl = '#local-procuration';
+            const fileSizeStr = `${(pdfBlob.size / 1024).toFixed(0)} KB`;
 
             step = 'Sauvegarde base de données procuration';
             const extraInfo = {
@@ -587,7 +656,6 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
 
             // Auto-téléchargement de la procuration
             try {
-                console.log("Téléchargement automatique de la procuration...");
                 const url = URL.createObjectURL(pdfBlob);
                 const a = document.createElement('a');
                 a.href = url;
@@ -661,7 +729,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                             <div style={{ fontSize: '12px', color: 'rgba(255,255,255,0.7)', marginTop: '2px' }}>
                                 {isSigned
                                     ? t('espaceClient.docs.signedOn').replace('{date}', signedAt ? new Date(signedAt).toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' }) : '')
-                                    : t('espaceClient.docs.legalHint')}
+                                    : t(firma.active ? 'espaceClient.docs.firmaHint' : 'espaceClient.docs.legalHint')}
                             </div>
                         </div>
                     </div>
@@ -676,7 +744,59 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                 </div>
 
                 <div style={{ background: 'white', padding: '20px 24px' }}>
-                    {!isSigned ? (
+                    {!isSigned && firma.active ? (
+                        firma.archiving ? (
+                            <div data-testid="firma-archiving" role="status" style={{ background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: '12px', padding: '16px', textAlign: 'center', color: '#1E3A8A' }}>
+                                <div style={{
+                                    width: '28px', height: '28px', border: '3px solid #bfdbfe',
+                                    borderTopColor: '#1e40af', borderRadius: '50%',
+                                    animation: 'spin 0.8s linear infinite', margin: '0 auto 12px'
+                                }} />
+                                <p style={{ margin: '0 0 14px', fontSize: '13px', lineHeight: 1.6, fontWeight: 600 }}>{t('espaceClient.docs.firmaPendingArchive')}</p>
+                                <button type="button" onClick={firma.retryFinalize} disabled={firma.finalizing} style={{ minHeight: '40px', padding: '0 18px', borderRadius: '10px', border: '1px solid #BFDBFE', background: 'white', color: '#1E40AF', fontWeight: 700, fontSize: '13px', cursor: firma.finalizing ? 'wait' : 'pointer', opacity: firma.finalizing ? 0.7 : 1 }}>
+                                    {t('espaceClient.docs.firmaRefresh')}
+                                </button>
+                            </div>
+                        ) : firma.finalizeError ? (
+                            <div data-testid="firma-error" role="alert" style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px', padding: '12px 16px', color: '#dc2626', fontSize: '13px', lineHeight: 1.5 }}>
+                                <p style={{ margin: '0 0 10px' }}>{t('espaceClient.docs.firmaFinalizeError')}</p>
+                                <button type="button" onClick={firma.retryFinalize} disabled={firma.finalizing} style={{ minHeight: '40px', padding: '0 18px', borderRadius: '10px', border: '1px solid #fecaca', background: 'white', color: '#b91c1c', fontWeight: 700, fontSize: '13px', cursor: firma.finalizing ? 'wait' : 'pointer', opacity: firma.finalizing ? 0.7 : 1 }}>
+                                    {t('espaceClient.docs.firmaRefresh')}
+                                </button>
+                            </div>
+                        ) : !firma.ready ? (
+                            <div data-testid="firma-unavailable" role="status" style={{ background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: '12px', padding: '14px 16px', color: '#1E3A8A', fontSize: '13px', lineHeight: 1.6 }}>
+                                <p style={{ margin: '0 0 10px' }}>{t('espaceClient.docs.firmaUnavailable')}</p>
+                                <button type="button" onClick={firma.refresh} disabled={firma.refreshing} style={{ minHeight: '40px', padding: '0 18px', borderRadius: '10px', border: '1px solid #BFDBFE', background: 'white', color: '#1E40AF', fontWeight: 700, fontSize: '13px', cursor: firma.refreshing ? 'wait' : 'pointer', opacity: firma.refreshing ? 0.7 : 1 }}>
+                                    {t('espaceClient.docs.firmaRetry')}
+                                </button>
+                            </div>
+                        ) : (
+                            <>
+                                <p style={{ color: '#475569', fontSize: '13px', lineHeight: 1.6, margin: '0 0 16px' }}>
+                                    {t('espaceClient.docs.contractBodyLead')}<strong>{t('espaceClient.docs.contractBodyStrong')}</strong>{t('espaceClient.docs.contractBodyRest')}
+                                </p>
+                                <button
+                                    onClick={openLegalOrSign}
+                                    disabled={firma.starting}
+                                    style={{
+                                        width: '100%', padding: '13px', borderRadius: '12px', border: 'none',
+                                        background: firma.starting ? '#94a3b8' : 'linear-gradient(135deg, #1e40af, #0f172a)',
+                                        color: 'white', fontWeight: 700, fontSize: '14px', cursor: firma.starting ? 'wait' : 'pointer',
+                                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+                                        opacity: firma.starting ? 0.8 : 1
+                                    }}
+                                >
+                                    {firma.starting ? (
+                                        <>
+                                            <div style={{ width: '16px', height: '16px', border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.6s linear infinite' }} />
+                                            {t('espaceClient.docs.firmaPreparing')}
+                                        </>
+                                    ) : t('espaceClient.docs.signNow')}
+                                </button>
+                            </>
+                        )
+                    ) : !isSigned ? (
                         <>
                             {signStatus === 'loading' && (
                                 <div style={{ textAlign: 'center', padding: '20px', color: '#1e40af' }}>
@@ -718,15 +838,38 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#15803d', fontSize: '13px', fontWeight: 600 }}>
                                 <span style={{ fontSize: '18px' }}>🎉</span>
-                                {t('espaceClient.docs.contractSignedOk')}
+                                {isFirmaSigned && firma.sealed ? t('espaceClient.docs.firmaSignedHint') : t('espaceClient.docs.contractSignedOk')}
                             </div>
 
                             {/* Bouton téléchargement */}
-                            {contractUrl && (
+                            {isFirmaSigned ? (
+                                <button
+                                    type="button"
+                                    onClick={handleFirmaDownload}
+                                    disabled={Boolean(downloadingDocId)}
+                                    style={{
+                                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+                                        padding: '12px', borderRadius: '10px', minHeight: '44px',
+                                        background: '#f0fdf4', border: '1.5px solid #bbf7d0',
+                                        color: '#15803d', fontWeight: 700, fontSize: '13px', width: '100%',
+                                        cursor: downloadingDocId ? 'wait' : 'pointer',
+                                        opacity: downloadingDocId ? 0.7 : 1
+                                    }}
+                                >
+                                    {downloadingDocId === 'contrat-signe' ? (
+                                        <>
+                                            <div style={{ width: '16px', height: '16px', border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.6s linear infinite' }} />
+                                            {t('espaceClient.docs.firmaDownloading')}
+                                        </>
+                                    ) : (
+                                        <>{t('espaceClient.docs.firmaDownloadSealed')}</>
+                                    )}
+                                </button>
+                            ) : contractUrl && (
                                 <a
                                     href={contractUrl === '#local-signature' ? '#' : contractUrl}
                                     onClick={async (e) => {
-                                        if (!checkApproval()) { e.preventDefault(); return; }
+                                        if (!checkLegalAccess()) { e.preventDefault(); return; }
                                         if (e.target.href.includes('#local-signature') || contractUrl === '#local-signature') {
                                             e.preventDefault();
                                             if (downloadingDocId) return;
@@ -737,7 +880,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                                 if (!sig) {
                                                     throw new Error(t('espaceClient.docs.signatureMissing'));
                                                 }
-                                                const blob = await generateSignedContratBlob(clientData, sig);
+                                                const blob = await generateSignedContratBlob(clientData, sig, await signatureProofFor('contract'));
                                                 const url = URL.createObjectURL(blob);
                                                 const a = document.createElement('a');
                                                 a.href = url;
@@ -846,7 +989,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                     {!hasKbis ? (
                                         <div style={{ background: '#f8fafc', border: '1px dashed #cbd5e1', padding: '16px', borderRadius: '12px', textAlign: 'center' }}>
                                             <p style={{ fontSize: '13px', color: '#475569', marginBottom: '12px', fontWeight: 600 }}>{t('espaceClient.docs.dropKbis')}</p>
-                                            <input type="file" id="kbis-upload" style={{ display: 'none' }} onChange={handleKbisUpload} accept="application/pdf,image/*" />
+                                            <input type="file" id="kbis-upload" style={{ display: 'none' }} onChange={handleKbisUpload} accept={ACCEPTED_DOCUMENT_TYPES} />
                                             <button
                                                 onClick={() => {
                                                     if (!checkApproval()) return;
@@ -866,7 +1009,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                     ) : (
                                         <button
                                             onClick={() => {
-                                                if (!checkApproval()) return;
+                                                if (!checkLegalAccess()) return;
                                                 setProcurationFormData(defaultProcurationForm(parsedExtraInfo, clientData));
                                                 setProcErrors({});
                                                 setShowProcurationForm(true);
@@ -896,6 +1039,9 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                     <button type="button" onClick={() => handleMarkDeposited(false)} disabled={depositStatus === 'saving'} style={{ marginTop: '8px', background: 'transparent', border: 'none', padding: 0, color: '#64748b', fontSize: '12px', textDecoration: 'underline', cursor: 'pointer' }}>
                                         {t('espaceClient.docs.procDepositUndo')}
                                     </button>
+                                    {depositStatus === 'error' && (
+                                        <div style={{ color: '#dc2626', fontSize: '12px', marginTop: '6px' }}>{t('espaceClient.docs.procDepositError')}</div>
+                                    )}
                                 </div>
                             ) : (
                                 <div data-testid="proc-last-step" style={{ background: '#eff6ff', border: '1.5px solid #bfdbfe', borderRadius: '12px', padding: '16px' }}>
@@ -912,7 +1058,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                 <a
                                     href={procUrl === '#local-procuration' ? '#' : procUrl}
                                     onClick={async (e) => {
-                                        if (!checkApproval()) { e.preventDefault(); return; }
+                                        if (!checkLegalAccess()) { e.preventDefault(); return; }
                                         if (e.target.href.includes('#local-procuration') || procUrl === '#local-procuration') {
                                             e.preventDefault();
                                             if (downloadingDocId) return;
@@ -924,7 +1070,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                                 if (!sig) {
                                                     throw new Error(t('espaceClient.docs.signatureMissing'));
                                                 }
-                                                const blob = await generateSignedProcurationBlob(clientData, sig, data);
+                                                const blob = await generateSignedProcurationBlob(clientData, sig, data || {}, await signatureProofFor('procuration'));
                                                 const url = URL.createObjectURL(blob);
                                                 const a = document.createElement('a');
                                                 a.href = url;
@@ -983,7 +1129,9 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                     {depositStatus === 'error' && (
                                         <div style={{ color: '#dc2626', fontSize: '12px' }}>{t('espaceClient.docs.procDepositError')}</div>
                                     )}
-                                    <div style={{ fontSize: '12px', color: '#64748b', textAlign: 'center' }}>{t('espaceClient.docs.procReminderNote')}</div>
+                                    {(procurationNeedsDeposit(parsedExtraInfo) || localProcSignatureUrl) && (
+                                        <div style={{ fontSize: '12px', color: '#64748b', textAlign: 'center' }}>{t('espaceClient.docs.procReminderNote')}</div>
+                                    )}
                                 </>
                             )}
                         </div>
@@ -1012,7 +1160,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                 className="ec-btn-primary"
                                 style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '12px', fontSize: '13px', borderRadius: '8px', cursor: 'pointer', opacity: downloadingDocId ? 0.7 : 1 }}
                                 onClick={async (e) => {
-                                    if (!checkApproval()) { e.preventDefault(); return; }
+                                    if (!checkLegalAccess()) { e.preventDefault(); return; }
                                     // L'attestation suppose un contrat signé (le texte de la page le promet dans cet ordre).
                                     if (!isSigned) { e.preventDefault(); appAlert(t('espaceClient.docs.attestationNeedsContract')); return; }
                                     if (downloadingDocId) return;
@@ -1170,7 +1318,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                         <h2 style={{ fontSize: '18px', fontWeight: 700, color: '#0F172A' }}>{t('espaceClient.docs.sharedTitle')}</h2>
                     </div>
                     <div style={{ display: 'flex', gap: '8px' }}>
-                        <input type="file" id="file-upload" style={{ display: 'none' }} onChange={handleFileChange} disabled={isUploading} />
+                        <input type="file" id="file-upload" style={{ display: 'none' }} onChange={handleFileChange} disabled={isUploading} accept={ACCEPTED_DOCUMENT_TYPES} />
                         <button className="ec-btn-primary" onClick={handleUploadClick} disabled={isUploading}>
                             {isUploading ? t('espaceClient.docs.transferring') : t('espaceClient.docs.dropDocument')}
                         </button>
@@ -1190,7 +1338,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                 label: "Projet Statut",
                                 description: t('espaceClient.docs.reqStatutDesc'),
                                 doc: statutDoc,
-                                fallbackUrl: parsedExtraInfo.kbisUrl || localKbisUrl,
+                                fallbackUrl: parsedExtraInfo.statutsUrl || parsedExtraInfo.kbisUrl || localKbisUrl,
                             },
                             {
                                 id: 'id',
@@ -1198,7 +1346,9 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                 label: "Pièce d'identité",
                                 description: t('espaceClient.docs.reqIdDesc'),
                                 doc: idDoc,
-                                fallbackUrl: parsedExtraInfo.pieceIdentiteUrl || parsedExtraInfo.pieceIdentiteRecto,
+                                // Pièces déposées dans le tunnel d'inscription : elles sont dans la fiche (extra_info) tant que le
+                                // dossier n'est pas validé. (pieceIdentiteRecto n'est qu'un NOM de fichier, jamais un lien.)
+                                fallbackUrl: parsedExtraInfo.pieceIdentiteUrl,
                             },
                             {
                                 id: 'domicile',
@@ -1230,18 +1380,18 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                         {t('espaceClient.docs.adminRequired')}
                                     </h3>
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '16px' }}>
-                                        {requiredDocs.map((req, idx) => (
-                                            <div key={idx} style={{ background: req.doc ? '#F0FDF4' : '#FEF2F2', border: `1px solid ${req.doc ? '#BBF7D0' : '#FECACA'}`, borderRadius: '12px', padding: '16px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                                        {requiredDocs.map((req, idx) => { const provided = Boolean(req.doc) || isUsableDocUrl(req.fallbackUrl); return (
+                                            <div key={idx} data-testid={`required-doc-${req.id}`} style={{ background: provided ? '#F0FDF4' : '#FEF2F2', border: `1px solid ${provided ? '#BBF7D0' : '#FECACA'}`, borderRadius: '12px', padding: '16px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                                                 <div style={{ marginBottom: '16px' }}>
                                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-                                                        <h4 style={{ fontSize: '14px', fontWeight: 700, color: req.doc ? '#166534' : '#991B1B', margin: 0, paddingRight: '12px' }}>{req.name}</h4>
-                                                        {req.doc ? (
+                                                        <h4 style={{ fontSize: '14px', fontWeight: 700, color: provided ? '#166534' : '#991B1B', margin: 0, paddingRight: '12px' }}>{req.name}</h4>
+                                                        {provided ? (
                                                             <span style={{ background: '#DCFCE7', color: '#15803D', padding: '4px 8px', borderRadius: '20px', fontSize: '11px', fontWeight: 700, whiteSpace: 'nowrap' }}>{t('espaceClient.docs.provided')}</span>
                                                         ) : (
                                                             <span style={{ background: '#FEE2E2', color: '#B91C1C', padding: '4px 8px', borderRadius: '20px', fontSize: '11px', fontWeight: 700, whiteSpace: 'nowrap' }}>{t('espaceClient.docs.toProvide')}</span>
                                                         )}
                                                     </div>
-                                                    <p style={{ fontSize: '12px', color: req.doc ? '#166534' : '#991B1B', opacity: 0.8, margin: 0 }}>{req.description}</p>
+                                                    <p style={{ fontSize: '12px', color: provided ? '#166534' : '#991B1B', opacity: 0.8, margin: 0 }}>{req.description}</p>
                                                 </div>
 
                                                 <div>
@@ -1267,6 +1417,12 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                                                         try {
                                                                             await adminDataService.deleteDocument(req.doc.id);
                                                                             setDocuments(prev => (prev || []).filter(x => x.id !== req.doc.id));
+                                                                            // Kbis supprimé : la fiche ne doit plus le compter (sinon « fourni » partout alors qu'il n'existe plus).
+                                                                            if (req.doc.url && req.doc.url === parsedExtraInfo.kbisUrl) {
+                                                                                const merged = await adminDataService.updateClientExtraInfo(clientData.id, { kbisUrl: null });
+                                                                                setLocalKbisUrl(null);
+                                                                                if (setClientData && merged) setClientData((p) => ({ ...p, extra_info: JSON.stringify(merged) }));
+                                                                            }
                                                                         } catch (err) { appAlert(t('espaceClient.docs.deleteError')); }
                                                                     }
                                                                 }}
@@ -1275,6 +1431,15 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 16, height: 16 }}><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
                                                             </button>
                                                         </div>
+                                                    ) : isUsableDocUrl(req.fallbackUrl) ? (
+                                                        // Déposé à l'inscription : consultable, non supprimable (le lien est dans la fiche).
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleViewStoredDoc(req.fallbackUrl, req.label)}
+                                                            style={{ width: '100%', textAlign: 'center', padding: '8px', background: 'white', border: '1px solid #BBF7D0', borderRadius: '8px', color: '#166534', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
+                                                        >
+                                                            {t('espaceClient.docs.viewDocument')}
+                                                        </button>
                                                     ) : (
                                                         <button
                                                             onClick={() => handleSpecificUploadClick(req.label)}
@@ -1285,7 +1450,7 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                                                     )}
                                                 </div>
                                             </div>
-                                        ))}
+                                        ); })}
                                     </div>
                                 </div>
 
@@ -1452,11 +1617,28 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                 document.body
             )}
 
-            {showSignModal && (
+            {/* Signature actuelle : jamais quand Firma est actif (fenêtre ouverte avant que l'état Firma ne soit connu → fermée) */}
+            {showSignModal && !firma.active && (
                 <SignatureModal
                     clientData={clientData}
                     onClose={() => setShowSignModal(false)}
                     onSigned={handleSigned}
+                    onRead={() => generateContratPdf(clientData)}
+                    readLabel={t('espaceClient.docs.signReadContract')}
+                    acceptLabel={t('espaceClient.docs.signAcceptContract')}
+                />
+            )}
+
+            {/* Signature Firma : page sécurisée en plein écran (le lien est une clé secrète, jamais affichée) */}
+            {firma.signerId && (
+                <FirmaSigningModal
+                    key={firma.modalKey}
+                    signerId={firma.signerId}
+                    lang={lang}
+                    finalizing={firma.finalizing}
+                    onCompleted={firma.completeSigning}
+                    onClose={firma.closeModal}
+                    onRetryStart={firma.retryStart}
                 />
             )}
 
@@ -1551,6 +1733,8 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                     clientData={clientData}
                     onClose={() => setShowProcurationSignModal(false)}
                     onSigned={handleSignProcuration}
+                    subtitleKey="espaceClient.docs.signProcSubtitle"
+                    consentKey="espaceClient.docs.signProcConsent"
                 />
             )}
 
@@ -1587,11 +1771,11 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                             </div>
                             <div>
                                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '6px' }}>{t('espaceClient.settings.nationality')}</label>
-                                <select required value={legalForm.nationalite} onChange={(e) => setLegalForm((f) => ({ ...f, nationalite: e.target.value }))} style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1' }}>
-                                    <option value="Française">Française</option>
-                                    <option value="Autre (UE)">Autre (UE)</option>
-                                    <option value="Hors UE">Hors UE</option>
-                                </select>
+                                {/* Nationalité exacte (texte libre, suggestion « Française ») : elle est imprimée telle quelle au contrat. */}
+                                <input required list="legal-nationalities" maxLength={60} value={legalForm.nationalite} placeholder={t('espaceClient.docs.legalNationalityPlaceholder')} onChange={(e) => setLegalForm((f) => ({ ...f, nationalite: e.target.value }))} style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }} />
+                                <datalist id="legal-nationalities">
+                                    <option value="Française" />
+                                </datalist>
                             </div>
                             <div>
                                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '6px' }}>{t('espaceClient.settings.quality')}</label>
@@ -1630,9 +1814,9 @@ export default function Docs({ documents, setDocuments, clientData, setClientDat
                         <div style={{ width: '64px', height: '64px', background: '#FEF3C7', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 24px', color: '#D97706' }}>
                             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
                         </div>
-                        <h2 style={{ fontSize: '20px', fontWeight: '800', color: '#0F172A', marginBottom: '12px' }}>{t('espaceClient.docs.pendingTitle')}</h2>
+                        <h2 style={{ fontSize: '20px', fontWeight: '800', color: '#0F172A', marginBottom: '12px' }}>{t(approvalReason === 'payment' ? 'espaceClient.docs.paymentPendingTitle' : 'espaceClient.docs.pendingTitle')}</h2>
                         <p style={{ color: '#64748B', fontSize: '14.5px', lineHeight: '1.6', marginBottom: '32px' }}>
-                            {t('espaceClient.docs.pendingBody')}
+                            {t(approvalReason === 'payment' ? 'espaceClient.docs.paymentPendingBody' : 'espaceClient.docs.pendingBody')}
                         </p>
                         <button onClick={() => setShowApprovalModal(false)} style={{ width: '100%', padding: '14px', borderRadius: '10px', border: 'none', background: '#3B82F6', color: 'white', cursor: 'pointer', fontWeight: '600', fontSize: '15px', transition: 'background 0.2s' }}>
                             {t('espaceClient.docs.understood')}

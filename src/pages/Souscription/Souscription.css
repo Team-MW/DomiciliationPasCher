@@ -483,7 +483,7 @@
 /* ── Étape 0 — Type projet ── */
 .type-projet-grid {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(3, 1fr);
     gap: 14px;
     margin-bottom: 8px;
 }
@@ -709,11 +709,17 @@
 }
 
 /* ── Étape 4 — Courrier ── */
-.courrier-options {
+/* Sélecteur renforcé (.sous-step …) : la page Services définit aussi « .courrier-options » en grille à 2 colonnes ; sa règle
+   s'appliquait ici et faisait déborder la 2e carte entre 769 et 1100 px (audit du 10/12/2026, point 1.6). Les formules du
+   tunnel sont TOUJOURS empilées, sur toute largeur d'écran. */
+.sous-step .courrier-options {
     display: flex;
     flex-direction: column;
     gap: 12px;
+    grid-template-columns: none;
+    min-width: 0;
 }
+.sous-step .courrier-options .courrier-card { min-width: 0; max-width: 100%; }
 
 .courrier-card {
     display: flex;

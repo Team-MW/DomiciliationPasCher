@@ -196,4 +196,33 @@ describe('POST /api/change-plan', () => {
             expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ ok: true, stripeUpdated: false }));
         });
     });
+
+    it('montée en gamme refusée par la banque : 402, formule inchangée en base (pas de bascule ni d’impayé)', async () => {
+        const err = Object.assign(new Error('Your card was declined.'), { type: 'StripeCardError', code: 'card_declined' });
+        subscriptionsUpdate.mockRejectedValueOnce(err);
+        const res = mockRes();
+        await handler({
+            method: 'POST',
+            headers: { authorization: 'Bearer owner' },
+            body: { clientId: 'cli_1', email: 'client@example.com', planId: 'physique' },
+        }, res);
+        expect(subscriptionsUpdate.mock.calls[0][1]).toMatchObject({ proration_behavior: 'always_invoice', payment_behavior: 'error_if_incomplete' });
+        expect(res.status).toHaveBeenCalledWith(402);
+        expect(res.json.mock.calls[0][0].message).toMatch(/formule n’a pas changé/);
+        expect(execute.mock.calls.some(([sql]) => /^UPDATE clients SET plan/i.test(sql))).toBe(false);
+    });
+
+    it('client annuel : le nouveau prix Stripe est annuel (tarif actuel remisé de 20 %)', async () => {
+        subscriptionsList.mockResolvedValue({
+            data: [{ id: 'sub_1', status: 'active', metadata: {}, items: { data: [{ id: 'si_1', price: { recurring: { interval: 'year' } } }] } }],
+        });
+        const res = mockRes();
+        await handler({
+            method: 'POST',
+            headers: { authorization: 'Bearer owner' },
+            body: { clientId: 'cli_1', email: 'client@example.com', planId: 'physique' },
+        }, res);
+        expect(pricesCreate.mock.calls[0][0]).toMatchObject({ recurring: { interval: 'year' } });
+        expect(res.status).toHaveBeenCalledWith(200);
+    });
 });

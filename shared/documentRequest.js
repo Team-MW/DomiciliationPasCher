@@ -1,4 +1,4 @@
-import { parisDaysBetween } from './parisDate.js';
+import { parisDaysBetween, parisDateIso } from './parisDate.js';
 /** Pièces que le domiciliataire peut réclamer après validation du dossier. */
 export const DOC_LABELS = {
     identite: 'Pièce d’identité (recto et verso)',
@@ -37,8 +37,10 @@ export function computeMissingDocuments(requested, { extra = {}, documents = [] 
 export function clientUploadsSince(documents, requestedAt) {
     const since = Date.parse(requestedAt || '');
     if (!Number.isFinite(since)) return [];
-    const sinceDay = new Date(since).toISOString().slice(0, 10);
-    return (documents || []).filter((d) => d && d.owner === 'client' && String(d.uploadedAt || '').slice(0, 10) >= sinceDay);
+    // Jour de Paris, comme uploadedAt, et STRICTEMENT après le jour de la demande : les pièces du tunnel recopiées à la
+    // validation (même jour) ne sont pas un « nouveau dépôt » (avant : relances suspendues avant même la 1re demande).
+    const sinceDay = parisDateIso(new Date(since));
+    return (documents || []).filter((d) => d && d.owner === 'client' && String(d.uploadedAt || '').slice(0, 10) > sinceDay);
 }
 
 export function formatDocumentList(missing) {

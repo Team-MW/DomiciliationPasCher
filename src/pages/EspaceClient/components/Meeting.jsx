@@ -176,7 +176,7 @@ export default function Meeting({ clientData }) {
                                 >
                                     <option value={MEETING_TYPES.room}>{t('espaceClient.meeting.typeRoom')}</option>
                                     <option value={MEETING_TYPES.office}>{t('espaceClient.meeting.typeOffice')}</option>
-                                    <option value={MEETING_TYPES.cowork}>{t('espaceClient.meeting.typeCowork')}</option>
+                                    {/* Audit du 10/12/2026 (3.4) : « Espace Coworking » n'est plus proposé (l'historique garde son libellé). */}
                                 </select>
                             </div>
                             <div className="form-grid">
@@ -212,7 +212,9 @@ export default function Meeting({ clientData }) {
                                 className="ec-btn-primary"
                                 style={{ width: '100%', marginTop: '20px' }}
                                 onClick={handleBooking}
-                                disabled={isSubmitting}
+                                // Audit du 10/12/2026 (3.4) : « Payer et réserver » inactif tant qu'aucune date n'est choisie.
+                                disabled={isSubmitting || !form.date}
+                                title={!form.date ? t('espaceClient.meeting.needDate') : undefined}
                             >
                                 {isSubmitting ? t('espaceClient.meeting.connecting') : t('espaceClient.meeting.pay').replace('{price}', displayPrice).replace('{priceTtc}', displayPriceTtc)}
                             </button>

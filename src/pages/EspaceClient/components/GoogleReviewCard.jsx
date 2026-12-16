@@ -1,6 +1,7 @@
 import React from 'react';
 import { useTranslation } from '../../../i18n/LanguageContext';
 import { GOOGLE_REVIEW_URL } from '../../../../shared/company.js';
+import { canAskForReview } from './reviewEligibility.js';
 
 /** Logo « G » officiel de Google (quatre couleurs), en SVG inline. */
 export function GoogleLogo({ size = 22 }) {
@@ -29,10 +30,13 @@ function Stars() {
 /**
  * Carte « Votre avis compte » : invite le client à laisser un avis Google (lien de la fiche, shared/company.js).
  * Masquée tant que le lien n'est pas renseigné. `compact` = version colonne latérale de l'aperçu.
+ * Audit du 10/12/2026 (3.4) : demandée seulement à un client dont la domiciliation est ACTIVE et qui a déjà reçu un
+ * courrier (avant : dès l'inscription, avant même la validation du dossier).
  */
-export default function GoogleReviewCard({ compact = false, reviewUrl = GOOGLE_REVIEW_URL }) {
+
+export default function GoogleReviewCard({ compact = false, reviewUrl = GOOGLE_REVIEW_URL, clientData = null, mailCount = 0 }) {
     const { t } = useTranslation();
-    if (!reviewUrl) return null;
+    if (!reviewUrl || !canAskForReview(clientData, mailCount)) return null;
     return (
         <section className={`ec-review-card${compact ? ' is-compact' : ''}`} aria-labelledby="ec-review-title">
             <div className="ec-review-head">

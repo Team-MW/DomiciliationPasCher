@@ -141,7 +141,7 @@ async function checkSubscriptionFunnel(browser, base) {
     const where = '/souscription (parcours complet)';
     const draft = {
         typeProjet: 'domiciliation', formeJuridique: 'SCI', nom: 'Test', prenom: 'Parcours', email: 'parcours@example.com', telephone: '0600000000',
-        dateNaissance: '2000-01-01', lieuNaissance: 'TOULOUSE, France', nomSociete: 'TEST SCI', siren: '', activite: 'Gestion', nationalite: 'Française', qualite: 'Gérant',
+        dateNaissance: '2000-01-01', lieuNaissance: 'TOULOUSE, France', nomSociete: 'TEST SCI', siren: '123456789', activite: 'Gestion', nationalite: 'Française', qualite: 'Gérant',
         ville: 'Toulouse (31)', offre: 'notification', frequence: 'mensuel', cgv: true,
         adresse: '1 rue Test', complement: '', codePostal: '31000', villePerso: 'Toulouse', pays: 'France',
         docsComptablesLieu: 'domicile', lieuxActivite: ['en_ligne'], // questions légales R123-168

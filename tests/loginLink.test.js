@@ -19,7 +19,7 @@ const base = { from: 'site@gmail.com', baseUrl: 'https://site.test' };
 
 describe('Lien de connexion par email (ne dépend pas des emails de Clerk)', () => {
     it('compte existant : lien qui connecte (jeton Clerk 1 h) + preuve de l’adresse', async () => {
-        const clerk = makeClerk([{ id: 'user_1', firstName: 'Ada' }]);
+        const clerk = makeClerk([{ id: 'user_1', firstName: 'Ada', passwordEnabled: true, emailAddresses: [{ emailAddress: 'ada@x.fr', verification: { status: 'verified' } }] }]);
         const transporter = makeTransporter();
         const r = await sendLoginLink({ ...base, conn: makeConn(), clerk, transporter, email: ' Ada@X.fr ' });
         expect(r).toMatchObject({ ok: true, sent: true, kind: 'login' });
@@ -31,6 +31,20 @@ describe('Lien de connexion par email (ne dépend pas des emails de Clerk)', () 
         expect(url.searchParams.get('email')).toBe('ada@x.fr');
         expect(isValidSignupProof('ada@x.fr', url.searchParams.get('v'))).toBe(true);
         expect(mail.html).toContain('Ouvrir mon espace client');
+    });
+
+    it('compte avec mot de passe et adresse NON vérifiée : jamais de connexion en 1 clic (un tiers a pu créer le compte avec l’adresse du client)', async () => {
+        const clerk = makeClerk([{ id: 'user_tiers', firstName: 'X', passwordEnabled: true, emailAddresses: [{ emailAddress: 'ada@x.fr', verification: { status: 'unverified' } }] }]);
+        const transporter = makeTransporter();
+        const r = await sendLoginLink({ ...base, conn: makeConn(), clerk, transporter, email: 'ada@x.fr' });
+        expect(r).toMatchObject({ ok: true, sent: true, kind: 'activation' });
+        expect(clerk.signInTokens.createSignInToken).not.toHaveBeenCalled();
+        const mail = transporter.sendMail.mock.calls[0][0];
+        expect(mail.text).not.toMatch(/ticket=/);
+        // compte sans mot de passe (créé par lien magique) : connexion en 1 clic autorisée
+        const clerk2 = makeClerk([{ id: 'user_np', passwordEnabled: false, emailAddresses: [{ emailAddress: 'ada@x.fr', verification: { status: 'unverified' } }] }]);
+        const r2 = await sendLoginLink({ ...base, conn: makeConn(), clerk: clerk2, transporter: makeTransporter(), email: 'ada@x.fr' });
+        expect(r2.kind).toBe('login');
     });
 
     it('pas de compte mais client connu : lien « Créer mon accès » (adresse déjà prouvée)', async () => {
@@ -71,11 +85,20 @@ describe('Lien de connexion par email (ne dépend pas des emails de Clerk)', () 
 });
 
 describe('Contrôle du matin : le lien d’activation connecte directement (sans mot de passe)', () => {
+    it('compte au mot de passe inconnu et adresse non vérifiée : lien d’activation SANS jeton de connexion', async () => {
+        const clerk = { signInTokens: { createSignInToken: vi.fn(async ({ userId }) => ({ token: `tok_${userId}` })) } };
+        const conn = { execute: vi.fn(async (sql) => (/SELECT name, extra_info FROM clients/.test(sql) ? { rows: [{ name: 'Ada', extra_info: '{}' }] } : { rows: [] })) };
+        const transporter = makeTransporter();
+        await sendActivationLinks({ conn, transporter, from: 's@x.fr', baseUrl: 'https://site.test', clerk, issues: [{ kind: 'unverified', clientId: 'c1', clerkUserId: 'user_tiers', ticketAllowed: false, email: 'ada@x.fr', detail: '' }] });
+        expect(clerk.signInTokens.createSignInToken).not.toHaveBeenCalled();
+        expect(transporter.sendMail.mock.calls[0][0].text).not.toMatch(/ticket=/);
+    });
+
     it('jeton Clerk 7 jours dans le bouton quand le compte est connu', async () => {
         const conn = { execute: vi.fn(async (sql) => (/^SELECT name, extra_info FROM clients/.test(sql) ? { rows: [{ name: 'Ada', extra_info: '{}' }] } : { rows: [] })) };
         const transporter = makeTransporter();
         const clerk = makeClerk();
-        await sendActivationLinks({ conn, transporter, from: 's@x.fr', baseUrl: 'https://site.test', clerk, issues: [{ kind: 'unverified', clientId: 'c1', clerkUserId: 'user_9', email: 'ada@x.fr', detail: '' }] });
+        await sendActivationLinks({ conn, transporter, from: 's@x.fr', baseUrl: 'https://site.test', clerk, issues: [{ kind: 'unverified', clientId: 'c1', clerkUserId: 'user_9', ticketAllowed: true, email: 'ada@x.fr', detail: '' }] });
         expect(clerk.signInTokens.createSignInToken).toHaveBeenCalledWith({ userId: 'user_9', expiresInSeconds: 7 * 24 * 3600 });
         const mail = transporter.sendMail.mock.calls[0][0];
         expect(mail.text).toContain('/connexion?ticket=tok_user_9');

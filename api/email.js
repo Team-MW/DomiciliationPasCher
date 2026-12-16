@@ -35,7 +35,9 @@ export async function tooManyRecentEmails(conn, email, type) {
  */
 
 // Formulaires publics : le destinataire est forcé (boîte interne) ou c'est le prospect lui-même.
-const PUBLIC_TYPES = new Set(['contact_advisor', 'souscription_lead', 'consultation_creation']);
+// « consultation_creation » n'est plus envoyé par le site : public, il permettait d'écrire à n'importe quelle adresse avec son
+// propre texte depuis notre SMTP. Il reste réservé à l'administration.
+const PUBLIC_TYPES = new Set(['contact_advisor', 'souscription_lead']);
 // Client connecté → notification interne ; l'email affiché est celui du compte, pas celui du body.
 const CLIENT_TO_ADMIN_TYPES = new Set(['admin_new_message', 'admin_reexpedition', 'admin_document_uploaded']);
 // Client connecté → accusé envoyé à sa propre adresse.

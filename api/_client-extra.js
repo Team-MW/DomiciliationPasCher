@@ -10,6 +10,14 @@
  */
 const CLIENT_FORBIDDEN_EXTRA = /^(stripe|payment|dpc_|doc_request|offre|plan$|status$|email$|emailcourrier|admin|subscription|clerk|renewal|since$|grille_tarifaire|tarif|contract_version)/i;
 const SIGNATURE_KEYS = /^(contract|procuration)(Signed|SignedAt|SignedUrl|SignatureUrl)$/;
+/** Marqueurs posés par le serveur (carte, relances, 1er paiement, dépôt de la procuration) : jamais par le client. */
+// manual_paid_* (règlement hors Stripe saisi par l'admin) et paid_at : sinon un client pouvait se déclarer « à jour » et lever
+// lui-même le blocage du 1er paiement, les relances d'impayés et la suspension.
+// firma_* et contract_signature_provider : signature électronique Firma (demande en cours, lien secret du signataire,
+// archivage du PDF scellé) — écrits uniquement par api/_firma-flow.js.
+const SERVER_ONLY_EXTRA = /^(card_|code_promo|contractAcceptedAt$|contract_revision$|contract_snapshot$|contractSignProof$|procurationSignProof$|doc_reminders_sent$|first_payment|promo_removed_at_validation$|procurationDepositedAt$|manual_paid|paid_at$|welcome_pending$|firma_|contract_signature_provider$)/;
+/** Données de la procuration : figées avec la signature (uniquement via /api/update-client-extra, avec preuve). */
+const PROCURATION_DATA_KEY = /^procurationData$/;
 const URL_KEY = /url$/i;
 
 /** https:, data: PDF/image/binaire, ou ancre locale (#local-signature…). */
@@ -50,6 +58,8 @@ export function sanitizeClientExtra(data, { allowSignature = false, allowFrequen
         if (key === 'stripe_customer_id') continue;
         if (value === HEAVY_PLACEHOLDER) continue;
         if (CLIENT_FORBIDDEN_EXTRA.test(key)) continue;
+        if (SERVER_ONLY_EXTRA.test(key)) continue;
+        if (!allowSignature && PROCURATION_DATA_KEY.test(key)) continue;
         if (!allowFrequence && FREQUENCY_KEY.test(key)) continue;
         if (!allowSignature && SIGNATURE_KEYS.test(key)) continue;
         if (allowSignature && SIGNATURE_IMAGE_KEY.test(key) && SIGNATURE_KEYS.test(key)) {
@@ -58,10 +68,38 @@ export function sanitizeClientExtra(data, { allowSignature = false, allowFrequen
         } else if (allowSignature && SIGNED_DOC_KEY.test(key) && SIGNATURE_KEYS.test(key) && !isTrustedDocumentUrl(value)) {
             continue;
         }
+        // Listes de documents (« …Urls », ex. plusieurs justificatifs) : chaque lien est vérifié comme un « …Url » seul.
+        // Avant : la clé ne finissait pas par « url », un tableau quelconque passait et faisait planter la fiche admin.
+        if (/urls$/i.test(key)) {
+            if (!Array.isArray(value)) continue;
+            clean[key] = value.filter((u) => typeof u === 'string' && u && isSafeDocumentUrl(u)).slice(0, 20);
+            continue;
+        }
         if (URL_KEY.test(key) && !isSafeDocumentUrl(value)) continue;
         clean[key] = value;
     }
     return clean;
+}
+
+/** Clés d'extra_info jamais renvoyées au navigateur. `firma_signer_id` (clé d'accès secrète à la page de signature Firma) est
+ * désormais dans la table firma_signers ; ce filtre couvre les fiches écrites avant ce changement. */
+const SECRET_EXTRA_KEYS = ['firma_signer_id'];
+
+/** extra_info (texte JSON, double-encodé ou objet) sans les clés secrètes ; inchangé s'il n'en contient pas ou est illisible. */
+export function stripServerSecrets(raw) {
+    if (raw === null || raw === undefined) return raw;
+    if (typeof raw === 'string' && !SECRET_EXTRA_KEYS.some((key) => raw.includes(key))) return raw;
+    try {
+        let extra = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (typeof extra === 'string') extra = JSON.parse(extra);
+        if (!extra || typeof extra !== 'object' || Array.isArray(extra)) return raw;
+        if (!SECRET_EXTRA_KEYS.some((key) => key in extra)) return raw;
+        const copy = { ...extra };
+        for (const key of SECRET_EXTRA_KEYS) delete copy[key];
+        return typeof raw === 'string' ? JSON.stringify(copy) : copy;
+    } catch {
+        return raw;
+    }
 }
 
 import { HEAVY_PLACEHOLDER } from '../shared/heavyPlaceholder.js';

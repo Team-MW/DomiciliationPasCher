@@ -236,113 +236,63 @@
 }
 
 /* Visual right */
+/* La colonne reste vide : l'immeuble est un panneau positionné sur la section (.hero), pleine hauteur. */
 .hero-visual {
-    position: relative;
+    position: static;
+    align-self: stretch;
+    min-height: 420px;
 }
 
-.hero-card-main {
-    background: white;
-    border-radius: 20px;
-    padding: 28px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 32px rgba(26, 86, 219, 0.1);
-    border: 1px solid #E0EAFF;
+
+/* Illustration : l'immeuble du centre de domiciliation (HeroBuilding.jsx), pleine hauteur de la section */
+.hero-bld-panel {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    left: calc(50% + 24px);
 }
 
-.hcm-header {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    margin-bottom: 20px;
+.hero-bld-scene {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    /* Fondu vers la page à gauche et sous le menu en haut */
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 16%), linear-gradient(to bottom, transparent 0, #000 9%);
+    -webkit-mask-composite: source-in;
+    mask-image: linear-gradient(to right, transparent 0, #000 16%), linear-gradient(to bottom, transparent 0, #000 9%);
+    mask-composite: intersect;
 }
 
-.hcm-avatar {
-    width: 48px;
-    height: 48px;
-    border-radius: 12px;
-    background: #EEF4FF;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 22px;
-    flex-shrink: 0;
+.hero-bld-window-lit {
+    animation: hero-bld-glow 6s ease-in-out infinite;
 }
 
-.hcm-title {
-    font-size: 15px;
-    font-weight: 700;
-    color: #0F172A;
+.hero-bld-cloud {
+    animation: hero-bld-drift 14s ease-in-out infinite;
 }
 
-.hcm-sub {
-    font-size: 12px;
-    color: #64748B;
-    margin-top: 2px;
+.hero-bld-cloud-late {
+    animation-delay: -7s;
 }
 
-.hcm-badge {
-    margin-left: auto;
-    background: #ECFDF5;
-    color: #10B981;
-    font-size: 11px;
-    font-weight: 700;
-    padding: 4px 10px;
-    border-radius: 99px;
-    border: 1px solid rgba(16, 185, 129, 0.2);
-    flex-shrink: 0;
+@keyframes hero-bld-glow {
+    0%, 100% { opacity: 0.95; }
+    50% { opacity: 0.4; }
 }
 
-.hcm-divider {
-    height: 1px;
-    background: #F1F5F9;
-    margin: 16px 0;
+@keyframes hero-bld-drift {
+    0%, 100% { transform: translateX(0); }
+    50% { transform: translateX(14px); }
 }
 
-.hcm-cities {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-
-.hcm-city-pill {
-    background: #F8FAFF;
-    border: 1px solid #E0EAFF;
-    border-radius: 99px;
-    padding: 5px 14px;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--primary);
-}
-
-.hcm-city-more {
-    background: var(--primary);
-    color: white;
-    border-color: var(--primary);
-}
-
-.hcm-price-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-}
-
-.hcm-price-label {
-    font-size: 13px;
-    color: #64748B;
-}
-
-.hcm-price-val {
-    font-family: 'Outfit', sans-serif;
-    font-size: 28px;
-    font-weight: 900;
-    color: var(--primary);
-    line-height: 1;
-}
-
-.hcm-price-val small {
-    font-size: 14px;
-    font-weight: 500;
-    color: #64748B;
-    margin-left: 4px;
+@media (prefers-reduced-motion: reduce) {
+    .hero-bld-window-lit,
+    .hero-bld-cloud {
+        animation: none;
+    }
 }
 
 /* Floating badges */
@@ -359,17 +309,16 @@
     min-width: 190px;
 }
 
-/* Placés sur des zones vides de la carte : avant, ils masquaient le titre
-   « Votre adresse professionnelle » et le prix « 16 € HT/mois ». */
+/* Posés sur les immeubles des côtés : jamais sur l'enseigne ni sur l'entrée de la tour. */
 .hero-float-1 {
-    top: -52px;
-    left: -28px;
+    top: 30%;
+    left: 3%;
     animation: float-y 4s ease-in-out infinite;
 }
 
 .hero-float-2 {
-    top: 31%;
-    right: -36px;
+    top: 52%;
+    right: 4%;
     animation: float-y 4s ease-in-out infinite 2s;
 }
 
@@ -421,7 +370,6 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    margin-top: 20px;
 }
 
 .hsp-avatars {
@@ -1561,8 +1509,56 @@
         gap: 40px;
     }
 
+    /* Mobile et tablette : la tour sert de fond derrière le titre et les boutons, sous un voile clair qui garde le
+       texte lisible ; fondu vers le bas dans la page. Aucune étiquette. */
+
+    /* Le texte passe devant l'immeuble ; le conteneur, lui, ne doit pas être positionné
+       (sinon l'immeuble s'alignerait sur lui au lieu du bas de la section). */
+    .hero-content {
+        position: relative;
+        z-index: 1;
+    }
+
     .hero-visual {
+        min-height: 0;
+    }
+
+    .hero-bld-panel {
+        left: 0;
+        top: 0;
+        bottom: auto;
+        height: min(100%, 780px);
+        z-index: 0;
+    }
+
+    .hero-bld-scene {
+        -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
+        mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
+    }
+
+    /* Voile : plus couvrant derrière le titre, plus léger vers l'entrée de la tour */
+    .hero-bld-panel::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(180deg,
+                rgba(250, 251, 255, 0.9) 0%,
+                rgba(250, 251, 255, 0.84) 40%,
+                rgba(250, 251, 255, 0.62) 72%,
+                rgba(250, 251, 255, 0.92) 100%);
+        pointer-events: none;
+    }
+
+    .hero-float {
         display: none;
+    }
+
+    .hero-bld-sign {
+        display: none;
+    }
+
+    .hero-social-proof {
+        justify-content: center;
     }
 
     .hero {
@@ -1930,18 +1926,8 @@
         text-align: center;
     }
 
-    /* Masquer les badges flottants sur très petit écran pour éviter le clutter */
-    .hero-float {
-        display: none;
-    }
-
-    .hero-card-main {
-        padding: 20px;
-    }
-
-    .hcm-city-pill {
-        padding: 4px 10px;
-        font-size: 12px;
+    .hero-bld-panel {
+        height: min(100%, 720px);
     }
 
     /* Cities 1 col compact */
@@ -2087,3 +2073,31 @@
 }
 /* Précision du prix « dès 12,80 € » : tarif en paiement annuel (pas de prix d'appel trompeur). */
 .hero-price-note { margin: -8px 0 14px; font-size: 14px; color: #64748B; font-weight: 500; }
+
+/* Téléphone : l'immeuble entier (cadrage vertical, HeroBuilding.jsx) derrière le haut de la section, voile plus léger ;
+   textes secondaires un peu plus foncés pour rester nets sur ce fond. */
+@media (max-width: 600px) {
+    .hero-bld-panel {
+        height: auto;
+        aspect-ratio: 340 / 470;
+    }
+
+    /* L'entrée (n° 150, portes, boîtes aux lettres) reste visible : fondu seulement sur les derniers 8 % */
+    .hero-bld-scene {
+        -webkit-mask-image: linear-gradient(to bottom, #000 92%, transparent 100%);
+        mask-image: linear-gradient(to bottom, #000 92%, transparent 100%);
+    }
+
+    .hero-bld-panel::after {
+        background: linear-gradient(180deg,
+                rgba(250, 251, 255, 0.64) 0%,
+                rgba(250, 251, 255, 0.46) 55%,
+                rgba(250, 251, 255, 0.5) 88%,
+                rgba(250, 251, 255, 0.85) 100%);
+    }
+
+    .hero-subtitle,
+    .hero-price-note {
+        color: #1E293B;
+    }
+}

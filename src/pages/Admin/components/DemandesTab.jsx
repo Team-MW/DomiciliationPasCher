@@ -3,7 +3,10 @@ import { adminDataService } from '../../../services/adminDataService';
 import { appAlert } from '../../../components/AppDialog/dialogApi';
 import { sendAdminMessageEmail } from '../../../utils/emailService';
 import { parseExtraInfo } from '../../../utils/contractLegalFields';
-import { REFUSE_CONFIRM_TEXT, approvalSummary, refusalSummary } from './demandeMessages';
+import { refuseConfirmText, refusalSummary, approveDemande, tunnelDocuments, demandePaymentInfo, approvalAlert, approvalFailureAlert, refusalFailureText } from './demandeMessages';
+import { summarizeCompanyQuestions } from '../../../../shared/companyQuestions.js';
+import { formatDateFr } from '../../../../shared/procuration.js';
+
 
 export default function DemandesTab({ demandes, onUpdate, onSelectDemande, showConfirm, showAlert }) {
     const [loadingId, setLoadingId] = useState(null);
@@ -20,21 +23,22 @@ export default function DemandesTab({ demandes, onUpdate, onSelectDemande, showC
     const handleAccepter = async (demande) => {
         setLoadingId(demande.id);
         try {
-            const created = await adminDataService.traiterDemande(demande.id);
+            const created = await approveDemande(adminDataService, demande.id, showConfirm);
             onUpdate();
-            const emailFailed = created?.emailSent === false;
-            await showAlert(`${approvalSummary(created)}${emailFailed ? "\n\nAttention : l'email de validation n'a pas pu être envoyé. Vérifiez la configuration SMTP." : "\n\nL'email de validation a été envoyé."}`,
-                emailFailed ? { title: 'Email non envoyé', isWarning: true } : { title: 'Dossier validé' });
+            const { text, options } = approvalAlert(created);
+            await showAlert(text, options);
         } catch (err) {
             console.error('Validation de la demande :', err);
-            await showAlert(`La demande n’a pas pu être validée : ${err?.message || 'erreur inconnue'}. Vérifiez la liste des clients avant de réessayer (pour éviter un doublon).`, { title: 'Échec de la validation', isDanger: true });
+            onUpdate(); // carte refusée : le badge « carte refusée » doit apparaître sans recharger la page
+            const { text, options } = approvalFailureAlert(err);
+            await showAlert(text, options);
         } finally {
             setLoadingId(null);
         }
     };
 
     const handleRefuser = async (id) => {
-        const confirmed = await showConfirm(REFUSE_CONFIRM_TEXT, { isDanger: true, title: 'Refuser le dossier', confirmText: 'Refuser le dossier' });
+        const confirmed = await showConfirm(refuseConfirmText(demandes.find((x) => x.id === id)), { isDanger: true, title: 'Refuser le dossier', confirmText: 'Refuser le dossier' });
         if (confirmed) {
             setLoadingId(id);
             try {
@@ -43,7 +47,7 @@ export default function DemandesTab({ demandes, onUpdate, onSelectDemande, showC
                 await showAlert(refusalSummary(report), report?.alreadyCharged ? { title: 'Remboursement à faire', isWarning: true } : { title: 'Dossier refusé' });
             } catch (err) {
                 console.error('Refus de la demande :', err);
-                await showAlert('La demande n’a pas pu être refusée. Réessayez.', { isDanger: true });
+                await showAlert(refusalFailureText(err), { isDanger: true });
             } finally {
                 setLoadingId(null);
             }
@@ -86,6 +90,9 @@ export default function DemandesTab({ demandes, onUpdate, onSelectDemande, showC
                                             <span className="case-badge" style={{ background: '#E0F2FE', color: '#0369A1', border: '1px solid #BAE6FD', fontSize: '10px' }}>
                                                  {extra?.payment_status === 'card_saved' ? '💳 Carte enregistrée · prélèvement à la validation' : '💳 Paiement Validé Stripe'}
                                             </span>
+                                        )}
+                                        {d.unreadCount > 0 && (
+                                            <span className="case-badge" style={{ background: '#EEF2FF', color: '#4338CA', border: '1px solid #C7D2FE', fontSize: '10px' }}>💬 {d.unreadCount} message{d.unreadCount > 1 ? 's' : ''} non lu{d.unreadCount > 1 ? 's' : ''}</span>
                                         )}
                                         {extra?.card_declined_at && (
                                             <span className="case-badge" style={{ background: '#FEE2E2', color: '#B91C1C', border: '1px solid #FECACA', fontSize: '10px' }}>Carte refusée : attente d'une autre carte</span>
@@ -183,7 +190,7 @@ export default function DemandesTab({ demandes, onUpdate, onSelectDemande, showC
     );
 }
 
-export function DemandeDetailsModal({ demande, onClose, onAccept, onReject, loadingId }) {
+export function DemandeDetailsModal({ demande, onClose, onAccept, onReject, loadingId, onMessagesRead }) {
     const [messages, setMessages] = useState([]);
     const [newMessage, setNewMessage] = useState('');
     const [additionalDocs, setAdditionalDocs] = useState([]);
@@ -195,6 +202,11 @@ export function DemandeDetailsModal({ demande, onClose, onAccept, onReject, load
                 // Fetch messages (they are linked to the 'req_...' ID in the DB)
                 const msgs = await adminDataService.getMessages(demande.id);
                 setMessages(msgs || []);
+                // Messages du client lus par l'admin : la pastille disparaît.
+                if ((msgs || []).some((m) => m.sender === 'client' && m.status === 'sent')) {
+                    // Puis la liste est rechargée : la pastille « 💬 non lu » de la carte disparaît sans recharger la page.
+                    adminDataService.markMessagesAsRead(demande.id, 'admin').then(() => onMessagesRead?.()).catch(() => {});
+                }
                 
                 // Fetch additional documents uploaded by client while pending
                 const docs = await adminDataService.getDocuments(demande.id);
@@ -277,7 +289,8 @@ export function DemandeDetailsModal({ demande, onClose, onAccept, onReject, load
                                 <div className="info-group"><label>E-mail</label><span>{demande.email}</span></div>
                                 <div className="info-group"><label>Qualité</label><span>{extra?.qualite || 'Gérant'}</span></div>
                                 <div className="info-group"><label>Nationalité</label><span>{extra?.nationalite || 'Française'}</span></div>
-                                <div className="info-group" style={{ gridColumn: 'span 2' }}><label>Naissance</label><span>{extra?.dateNaissance} à {extra?.lieuNaissance}</span></div>
+                                <div className="info-group" style={{ gridColumn: 'span 2' }}><label>Naissance</label><span>{formatDateFr(extra?.dateNaissance)} à {extra?.lieuNaissance}</span></div>
+                                {extra?.adressePerso && <div className="info-group" style={{ gridColumn: 'span 2' }}><label>Adresse personnelle</label><span>{extra.adressePerso}</span></div>}
                             </div>
                         </section>
 
@@ -293,6 +306,16 @@ export function DemandeDetailsModal({ demande, onClose, onAccept, onReject, load
                                 <div className="info-group" style={{ gridColumn: 'span 2' }}><label>Activité</label><span>{extra?.activite}</span></div>
                                 {extra?.siren && <div className="info-group"><label>SIREN</label><span>{extra?.siren}</span></div>}
                                 <div className="info-group"><label>Ville</label><span>{extra?.ville || 'Toulouse (31)'}</span></div>
+                                {(() => {
+                                    // Réponses R123-168 du tunnel (conservation des documents comptables, lieux d'activité).
+                                    const q = summarizeCompanyQuestions(extra || {}, { homeAddress: extra?.adressePerso || '' });
+                                    return (
+                                        <>
+                                            <div className="info-group" style={{ gridColumn: 'span 2' }}><label>Documents comptables conservés</label><span>{q.accounting || 'Non renseigné'}</span></div>
+                                            <div className="info-group" style={{ gridColumn: 'span 2' }}><label>Lieux d'exercice de l'activité</label><span>{q.activity || 'Non renseigné'}</span></div>
+                                        </>
+                                    );
+                                })()}
                             </div>
                         </section>
 
@@ -303,40 +326,18 @@ export function DemandeDetailsModal({ demande, onClose, onAccept, onReject, load
                                 Documents justificatifs
                             </h3>
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '12px' }}>
-                                {extra?.pieceIdentiteUrl && (
-                                    <div style={{ background: '#F8FAFC', padding: '16px', borderRadius: '12px', border: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                {tunnelDocuments(extra).map((doc) => (
+                                    <div key={doc.key} style={{ background: '#F8FAFC', padding: '16px', borderRadius: '12px', border: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                         <div>
-                                            <div style={{ fontWeight: '700', color: '#0F172A', fontSize: '14px' }}>Pièce d'identité (Recto)</div>
+                                            <div style={{ fontWeight: '700', color: '#0F172A', fontSize: '14px' }}>{doc.label}</div>
                                             <div style={{ color: '#64748B', fontSize: '12px' }}>Document fourni lors de la souscription</div>
                                         </div>
-                                        <a href={extra.pieceIdentiteUrl} target="_blank" rel="noopener noreferrer" className="btn-outline-sm" style={{ padding: '8px 12px', borderRadius: '6px', fontSize: '13px', textDecoration: 'none', border: '1px solid #CBD5E1', color: '#475569', fontWeight: '600' }}>
+                                        <a href={doc.url} target="_blank" rel="noopener noreferrer" className="btn-outline-sm" style={{ padding: '8px 12px', borderRadius: '6px', fontSize: '13px', textDecoration: 'none', border: '1px solid #CBD5E1', color: '#475569', fontWeight: '600' }}>
                                             Voir le document
                                         </a>
                                     </div>
-                                )}
-                                {extra?.pieceIdentiteVersoUrl && (
-                                    <div style={{ background: '#F8FAFC', padding: '16px', borderRadius: '12px', border: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                        <div>
-                                            <div style={{ fontWeight: '700', color: '#0F172A', fontSize: '14px' }}>Pièce d'identité (Verso)</div>
-                                            <div style={{ color: '#64748B', fontSize: '12px' }}>Document fourni lors de la souscription</div>
-                                        </div>
-                                        <a href={extra.pieceIdentiteVersoUrl} target="_blank" rel="noopener noreferrer" className="btn-outline-sm" style={{ padding: '8px 12px', borderRadius: '6px', fontSize: '13px', textDecoration: 'none', border: '1px solid #CBD5E1', color: '#475569', fontWeight: '600' }}>
-                                            Voir le document
-                                        </a>
-                                    </div>
-                                )}
-                                {extra?.justificatifDomicileUrl && (
-                                    <div style={{ background: '#F8FAFC', padding: '16px', borderRadius: '12px', border: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                        <div>
-                                            <div style={{ fontWeight: '700', color: '#0F172A', fontSize: '14px' }}>Justificatif de domicile</div>
-                                            <div style={{ color: '#64748B', fontSize: '12px' }}>Document fourni lors de la souscription</div>
-                                        </div>
-                                        <a href={extra.justificatifDomicileUrl} target="_blank" rel="noopener noreferrer" className="btn-outline-sm" style={{ padding: '8px 12px', borderRadius: '6px', fontSize: '13px', textDecoration: 'none', border: '1px solid #CBD5E1', color: '#475569', fontWeight: '600' }}>
-                                            Voir le document
-                                        </a>
-                                    </div>
-                                )}
-                                {(!extra?.pieceIdentiteUrl && !extra?.pieceIdentiteVersoUrl && !extra?.justificatifDomicileUrl && additionalDocs.length === 0) && (
+                                ))}
+                                {(tunnelDocuments(extra).length === 0 && additionalDocs.length === 0) && (
                                     <div style={{ background: '#FFFBEB', padding: '16px', borderRadius: '12px', border: '1px solid #FDE68A', color: '#92400E', fontSize: '13.5px' }}>
                                         <strong>Aucun document n'a été fourni lors de la souscription.</strong>
                                         <div style={{ marginTop: '4px' }}>Le client devra téléverser les documents suivants depuis son espace client :</div>
@@ -376,10 +377,18 @@ export function DemandeDetailsModal({ demande, onClose, onAccept, onReject, load
                                     <span style={{ color: '#4338CA', fontSize: '14px' }}>Fréquence :</span>
                                     <strong style={{ color: '#1E1B4B' }}>{extra?.frequence === 'annuel' ? 'Annuelle' : 'Mensuelle'}</strong>
                                 </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #C7D2FE', paddingTop: '12px', marginTop: '12px' }}>
-                                    <span style={{ color: '#4338CA', fontWeight: '800' }}>Montant encaissé :</span>
-                                    <strong style={{ color: '#4338CA', fontSize: '20px' }}>{demande.amount}€</strong>
-                                </div>
+                                {(() => {
+                                    const pay = demandePaymentInfo(demande, extra || {});
+                                    return (
+                                        <>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #C7D2FE', paddingTop: '12px', marginTop: '12px' }}>
+                                                <span style={{ color: '#4338CA', fontWeight: '800' }}>{pay.label}</span>
+                                                <strong style={{ color: '#4338CA', fontSize: '20px' }}>{pay.amount}</strong>
+                                            </div>
+                                            {pay.note && <div style={{ marginTop: '8px', fontSize: '12.5px', color: '#4338CA' }}>{pay.note}</div>}
+                                        </>
+                                    );
+                                })()}
                                 {extra?.stripe_session_id && (
                                     <div style={{ marginTop: '16px', fontSize: '11px', color: '#6366F1', background: 'white', padding: '10px', borderRadius: '8px', border: '1px dashed #C7D2FE', wordBreak: 'break-all' }}>
                                         <strong>Stripe ID:</strong> {extra.stripe_session_id}

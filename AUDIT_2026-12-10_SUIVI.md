@@ -26,14 +26,14 @@ Légende : ✅ fait et commité · 🟡 codé, en attente (voir « Blocages ») 
 | # | Point | Tâche | État |
 |---|---|---|---|
 | T01 | 1.1 | Tunnel : erreurs effacées en direct, email vide « Requis », 4 formats de téléphone, exemples pâles | ✅ `801ffbe`, `09a0ee2` |
-| T02 | 1.3 | Attestation : « CASSIN LUDOVIC, SAS, exerçant sous le nom commercial Domiciliation Pas Cher » | ⬜ |
-| T03 | 1.3 | Attestation : « durée initiale de 3 mois, renouvelable par tacite reconduction » ; statut réel de la société + SIREN ; « représentant légal » ; vraie civilité ; articles L123-11-2 et R123-166-1 | ⬜ |
-| T04 | 1.3 | Contrat : signature du domiciliataire (nom, qualité) sur contrat et attestation ; encart de preuve du client déjà imprimé à vérifier | ⬜ |
-| T05 | 1.3 | Contrat : annexe « Attestation sur l'honneur : documents comptables et lieux d'activité » remplie depuis le formulaire | ⬜ |
-| T06 | 1.3 | Contrat p. 9 : remise du code promo en clair (« 1er mois offert »), mise en page ; art. 4.2 : retirer SEPA | ⬜ |
-| T07 | 1.4 | Fenêtre de signature : lien « Lire mon contrat », case obligatoire « J'ai lu et j'accepte », horodatage enregistré | ⬜ |
+| T02 | 1.3 | Attestation : « CASSIN LUDOVIC, SAS, exerçant sous le nom commercial Domiciliation Pas Cher » | 🟡 fait, non commité |
+| T03 | 1.3 | Attestation : « durée initiale de 3 mois, renouvelable par tacite reconduction » ; statut réel de la société + SIREN ; « représentant légal » ; vraie civilité ; articles L123-11-2 et R123-166-1 | 🟡 fait, non commité (civilité : « M./Mme » retiré, la civilité n'est pas collectée) |
+| T04 | 1.3 | Contrat : signature du domiciliataire (nom, qualité) sur contrat et attestation ; encart de preuve du client déjà imprimé à vérifier | 🟡 fait, non commité (signature du domiciliataire : nom en écriture cursive + qualité + société ; pas d'image de sa vraie signature) |
+| T05 | 1.3 | Contrat : annexe « Attestation sur l'honneur : documents comptables et lieux d'activité » remplie depuis le formulaire | 🟡 fait, non commité (contrats signés à partir de la révision 2026-12) |
+| T06 | 1.3 | Contrat p. 9 : remise du code promo en clair (« 1er mois offert »), mise en page ; art. 4.2 : retirer SEPA | 🟡 fait, non commité |
+| T07 | 1.4 | Fenêtre de signature : lien « Lire mon contrat », case obligatoire « J'ai lu et j'accepte », horodatage enregistré | 🟡 fait, non commité (date et heure d'acceptation posées par le serveur) |
 | T08 | 1.5 | Procuration : étape « déposer à La Poste », statut « Déposée », relance, PDF (cadre La Poste vide, adresse, signature), formulaire prérempli et validé | ✅ `b6eac0f` |
-| T09 | 1.6 | Écran « Choisissez votre formule » : cartes empilées sous ~900 px, vérif à 800 et 375 px | ⬜ |
+| T09 | 1.6 | Écran « Choisissez votre formule » : cartes empilées sous ~900 px, vérif à 800 et 375 px | 🟡 fait, non commité (cause : conflit de style avec la page Services) |
 
 ## Priorité 2 : inscription en 4 étapes, carte sans débit
 
@@ -43,11 +43,11 @@ Légende : ✅ fait et commité · 🟡 codé, en attente (voir « Blocages ») 
 | T11 | Validation admin = création de l'abonnement et 1er prélèvement ; carte refusée = dossier en attente + email ; 3-D Secure géré | ✅ `b6eac0f` (36 tests de bout en bout) |
 | T12 | Refus admin = carte détachée, 0 € débité, email au client, demande supprimée | ✅ `b6eac0f` |
 | T13 | Relances « déposez vos justificatifs » (J+1, J+3, J+7, J+14) + alerte admin « dossier complet à valider » | ✅ `b6eac0f` |
-| T14 | Tunnel en 4 écrans : Projet (avec « Je crée ma société », liste des documents, case « J'ai ces documents ») · Coordonnées (nom, prénom, email, téléphone) · Offre (formules + mensuel/annuel, `plan=` conservé) · Paiement | ⬜ |
+| T14 | Tunnel en 4 écrans : Projet (avec « Je crée ma société », liste des documents, case « J'ai ces documents ») · Coordonnées (nom, prénom, email, téléphone) · Offre (formules + mensuel/annuel, `plan=` conservé) · Paiement | 🟡 « Je crée ma société » ajouté (16/12) ; passage à 4 écrans à faire avec T16 |
 | T15 | Supprimer l'écran « Adresse » et les fenêtres « C'est compris » | ⬜ (avec T14) |
 | T16 | Espace client « Compléter mon dossier » après paiement : naissance, nationalité, adresse, qualité, société, R123-168, justificatifs | ⬜ |
-| T17 | Société existante : SIREN obligatoire + Kbis demandé ; création : projet de statuts, pas de SIREN | ⬜ |
-| T18 | Qualité préchoisie selon la forme juridique (Président SAS/SASU, Gérant SARL/EURL/SCI) | ⬜ |
+| T17 | Société existante : SIREN obligatoire + Kbis demandé ; création : projet de statuts, pas de SIREN | ✅ 16/12 (SIREN obligatoire sauf association ; Kbis demandé dans l'espace client) |
+| T18 | Qualité préchoisie selon la forme juridique (Président SAS/SASU, Gérant SARL/EURL/SCI) | ✅ 16/12 (un choix manuel n'est plus écrasé) |
 | T19 | Relances d'inscription abandonnée à 1 h puis 24 h, reprise à l'étape exacte, désinscription | ⬜ (vérifier l'existant) |
 | T20 | Création du compte après paiement : prénom et nom préremplis | ⬜ |
 | T21 | Client connecté : bouton « Domicilier une autre société » | ⬜ |
@@ -89,7 +89,7 @@ Légende : ✅ fait et commité · 🟡 codé, en attente (voir « Blocages ») 
 | T42 | 5.2 | `/llms.txt` | ⬜ |
 | T43 | 5.2 | `/villes` → `/domiciliation-toulouse` + redirection + contenu local | ⬜ |
 | T44 | 5.3 | Compteurs écrits en dur, H2 vides, FAQ coupée, contrastes, espace vide, logo | ⬜ |
-| T45 | 5.3 | Prix d'appel cohérent | ✅ `b50ef6d`, `d4abbb3` (12,80 € « en paiement annuel » partout) |
+| T45 | 5.3 | Prix d'appel cohérent | 🟡 12,80 € partout et cartes de l'accueil reliées au tunnel annuel ; **à décider avec le client** : ajouter « en paiement annuel » dans les titres courts (onglet, pied de page, page d'offre) |
 
 ## Priorité 6 : espace administrateur
 
@@ -124,3 +124,65 @@ Légende : ✅ fait et commité · 🟡 codé, en attente (voir « Blocages ») 
   simulé des tests refuse désormais cette forme. **À faire après mise en ligne : un essai réel avec le code test** (inscription, validation,
   contrôle du prélèvement dans le Dashboard Stripe), car aucun test automatique ne parle au vrai Stripe.
 - 14/12 : verrou PDF approuvé par le propriétaire, vérification complète verte, commit `b6eac0f`.
+- 15/12 : **revue indépendante** de tout ce qui n'est pas en ligne (3 relecteurs). Défauts corrigés, NON commités, vérification complète
+  verte (1 343 tests, test navigateur) :
+  - paiement : double abonnement si le client paie aussi par un lien admin (abonnement repris au lieu d'être doublé, relance du lien
+    coupée) ; 3-D Secure traité comme un refus (plus d'abonnement « à confirmer » qui expirait) ; nouvel essai avec la même carte
+    (clé d'idempotence par tentative) ; code promo expiré à la validation (choix « valider sans le code ») ; inscription refusée
+    proprement si la fiche Stripe ne peut pas être créée ; ancienne session rejouée ignorée ; remplacement de carte réservé au
+    titulaire connecté ; **messages d'erreur de validation enfin lisibles par l'admin** (ils s'affichaient « Erreur serveur ») ;
+  - procuration : seuls les signataires du nouveau parcours sont relancés ou remis « à faire » ; date de dépôt et données de la
+    procuration non modifiables par le client ; erreur visible si l'annulation du dépôt échoue ;
+  - textes : note « aucun prélèvement » avec le montant du code promo, consignes anglaise et russe à jour, libellés « payé » pour les
+    anciennes inscriptions, plus de « déposez vos justificatifs » tant que le tunnel les demande encore.
+- **Restent ouverts (décisions du propriétaire / du client)** : ancienne procuration retéléchargée avec la nouvelle mise en page ;
+  mention « en paiement annuel » dans les titres courts ; changement de mise en page du PDF au-delà du « contenu » (fichier verrouillé) ;
+  ligne de preuve qui peut passer sous la signature avec une adresse IPv6 longue (cosmétique, fichier verrouillé).
+- 15/12 (suite) : points 1.3 (contrat + attestation), 1.4 (fenêtre de signature) et 1.6 (écran des formules) faits, NON commités.
+  Exemples avant/après générés par le vrai générateur dans `../exemples-contrat`, `../exemples-attestation`, `../exemples-procuration`
+  et `../captures-ecran` (hors dépôt). Le générateur PDF (fichier verrouillé) a de nouveau changé (texte de l'attestation) :
+  **à approuver** avec `node scripts/check-protected-files.mjs --approve src/utils/pdfGenerator.js`. État : 1 352 tests verts,
+  lint et test navigateur verts ; seul échec = ce verrou.
+- 16/12 : **chasse aux bugs complète** (63 constats vérifiés un par un), tout est corrigé et testé, NON commité :
+  - contrat : données FIGÉES à la 1re signature (`contract_snapshot`, posé par le serveur) et date de signature d'origine sur un contrat
+    regénéré (avant : nouvelle formule et date du jour sous l'ancienne signature) ; ville du greffe jamais inventée ; date de naissance
+    sans décalage de fuseau ; remise annuelle ET code promo dans l'Annexe 1 ; ancien libellé conservé pour les contrats signés avant ;
+    société existante sans SIREN = « déjà immatriculée (numéro SIREN à communiquer) » ; nationalité précise au lieu de « Hors UE » ;
+    lettres polonaises, roumaines, cyrilliques translittérées au lieu d'être effacées (générateur PDF : **nouvelle approbation**) ;
+  - paiement : montée en gamme refusée par la banque = formule inchangée (avant : bascule + impayé + suspension) ; client annuel :
+    prix annuels affichés et confirmés ; page Stripe alignée sur le code promo (« 1er mois offert ») ; email de bienvenue renvoyé si
+    le 1er envoi a échoué (inscriptions carte d'abord) ; email de validation « 1er mois offert » au lieu de « 0,00 € prélevé » ;
+  - admin : fiche de demande avec TOUS les fichiers (3 justificatifs d'hébergement, statuts), réponses R123-168, adresse personnelle,
+    « 1er prélèvement à la validation » au lieu de « Montant encaissé » ; 2e clic « Approuver » honnête ; liste rafraîchie après un refus
+    de carte ; vraies causes d'erreur (suppression, sauvegarde, refus) ; offre et fréquence en lecture seule dans la fiche (elles ne
+    changeaient ni le prix ni Stripe) ; messages des clients en attente sur la carte de leur demande (plus dans « Gestion Clients ») ;
+    alerte email « carte remplacée, dossier à valider » ;
+  - espace client : code de vérification email gardé au rechargement de la page ; Abonnement sans date d'échéance avant validation et
+    avec les vrais droits de l'ancienne grille ; pages d'accès sans le mot « paiement » ;
+  - emails : dernier rappel avant validation sans « maintenir votre domiciliation » ; « Bonjour Jean Dupont » sans le téléphone.
+  Captures dans `../captures-ecran/2026-12-16-*`, contrats d'exemple `../exemples-contrat/16-12-*`. État : 1 397 tests verts, lint
+  critique et build verts ; seul échec = verrou du générateur PDF (`node scripts/check-protected-files.mjs --approve src/utils/pdfGenerator.js`).
+- 16/12 (suite) : **relecture indépendante** (4 relecteurs : contrat, paiement, tunnel, espaces) — 18 constats, tous corrigés et testés :
+  - **faille** : un client pouvait écrire « payé jusqu'au » (`manual_paid_until`) dans sa fiche et lever lui-même le blocage du
+    1er paiement et les relances d'impayés → champs réservés au serveur ;
+  - règlement par virement/chèque saisi par l'admin = 1er paiement soldé partout (plus de « Régler mon premier paiement », plus de
+    blocage du contrat au bout d'un mois ; suppression du règlement = retour en arrière) ;
+  - contrats signés avant la révision : bloc de signature d'origine (aucune signature du Domiciliataire ajoutée après coup) ;
+    dates du contrat en heure de Paris ; raison sociale corrigée par le client imprimée et figée ; date de début figée ; preuve de
+    signature réimprimée = celle de LA signature (un journal ajouté après coup est ignoré) ;
+  - tunnel : brouillon ancien revérifié avant l'enregistrement de la carte ; codes promo de plusieurs mois annoncés correctement
+    (tunnel, page Stripe, email) ; page Stripe du remplacement de carte avec la remise du code ; formulaire « informations du
+    contrat » : nationalité exacte ;
+  - espace client : bandeau « 1er paiement à confirmer » avec le lien de la banque ; accueil : « payer » avant « signer » ;
+    Abonnement : textes justes pour chaque état ; admin : pastille « message non lu » qui disparaît après lecture.
+- 16/12 (suite) : **points de l'audit faits** : 3.1 pastilles du menu (document à déposer, paiement échoué) ; 3.3 Essentiel « Voir la
+  photo de l'enveloppe » (plus de « scan PDF ») et factures affichées tout de suite depuis l'onglet ; 3.4 téléphone cliquable dans
+  l'aide, « Payer et réserver » inactif sans date, « Espace Coworking » retiré, titre d'onglet « Page · Espace client », avis Google
+  seulement pour un client actif ayant reçu un courrier ; 3.5 barre fixe en bas sur mobile (Tableau de bord, Courrier, Documents,
+  Menu) ; 5.2 `/llms.txt` et données structurées LocalBusiness + offres (générés au build depuis shared/plans.js et
+  shared/company.js). État : 1 419 tests verts, lint critique, build et test navigateur verts ; seul échec = verrou du générateur PDF.
+- **Restent à faire (gros chantiers)** : T14/T15 tunnel en 4 écrans + T16 « Compléter mon dossier » ; 3.2 page Documents en 3 blocs ;
+  4.x emails (récapitulatif, PDF joints) ; 5.1 pré-rendu des pages publiques et vraie page 404 (à valider sur un déploiement de
+  prévisualisation) ; 6.x outils admin (exports impôts/URSSAF, tâche « Informer le greffe », conformité des documents, liste « À
+  relancer », courrier du jour).
+- **Prochaine tâche** : T14/T15 tunnel en 4 écrans, puis T16.

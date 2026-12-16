@@ -51,7 +51,13 @@ describe('BIENVENUE : règles et libellés', () => {
 describe('BIENVENUE : contrat (Annexe 1) et email de relance', () => {
     const current = { grille_tarifaire: '2026-11' };
     it('Annexe 1 : code promo appliqué', () => {
-        expect(describeCurrentPlan({ plan: 'essentiel' }, { ...current, code_promo: 'BIENVENUE' }).promo).toMatch(/^Code promo BIENVENUE appliqué/);
+        // Audit du 10/12/2026 : la remise est écrite en clair, jamais le nom interne du code ni « selon les conditions du code ».
+        const withLabel = describeCurrentPlan({ plan: 'essentiel' }, { ...current, code_promo: 'TESTADMIN1', code_promo_label: '1er mois : 0 €' }).promo;
+        expect(withLabel).toBe('1er mois offert');
+        expect(describeCurrentPlan({ plan: 'essentiel' }, { ...current, code_promo: 'X', code_promo_label: '-20 % sur le 1er mois' }).promo).toBe('Remise de 20 % sur le 1er mois');
+        const withoutLabel = describeCurrentPlan({ plan: 'essentiel' }, { ...current, code_promo: 'BIENVENUE' }).promo;
+        expect(withoutLabel).toBe('Remise promotionnelle appliquée au premier paiement');
+        for (const text of [withLabel, withoutLabel]) expect(text).not.toMatch(/BIENVENUE|TESTADMIN1|conditions du code/);
         expect(describeCurrentPlan({ plan: 'essentiel' }, current).promo).toBe('Aucune');
         expect(describeCurrentPlan({ plan: 'physique' }, { ...current, frequence: 'annuel' }).promo).toBe('Remise annuelle de 20 %');
     });

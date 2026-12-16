@@ -1,7 +1,11 @@
-import { cleanForPdf } from './pdfGenerator';
-import { resolvePersonalAddress, resolveForwardingAddress } from './contractLegalFields';
+import { cleanForPdf } from '../../shared/pdfText.js';
+import { resolvePersonalAddress, resolveForwardingAddress } from './contractLegalFields.js';
 import { PLAN_CATALOG, EXTRA_FEES_HT, MIN_COMMITMENT_MONTHS, NOTICE_MONTHS, annualHt, clientPlanPricing } from '../../shared/plans.js';
 import { DOMICILIATION_ADDRESS_ONE_LINE, AGREMENT_NUMBER, COMPANY_SIREN, COMPANY_SIRET } from '../../shared/company.js';
+import { usesContractRevision, applyContractSnapshot } from '../../shared/contract.js';
+import { formatDateFr } from '../../shared/procuration.js';
+import { hasCompanyQuestions, summarizeCompanyQuestions } from '../../shared/companyQuestions.js';
+import { FIRMA_ANCHOR_CLIENT_SIGNATURE, FIRMA_ANCHOR_CLIENT_INITIALS, FIRMA_ANCHOR_CLIENT_DATE, FIRMA_ANCHOR_FONT_PT, FIRMA_FIELD_SIZE, mmToPctX, mmToPctY } from '../../shared/firmaContract.js';
 
 /**
  * Contrat de domiciliation — version de novembre 2026 (grille Essentiel / Confort / Premium).
@@ -17,16 +21,36 @@ const nb = (n) => (NUMBER_WORDS[n] ? `${NUMBER_WORDS[n]} (${n})` : String(n));
 const groupSiren = (n) => String(n).replace(/^(\d{3})(\d{3})(\d{3})(\d*)$/, (_, a, b, c, d) => [a, b, c, d].filter(Boolean).join(' '));
 const euroShort = (n) => `${Number.isInteger(Number(n)) ? Number(n) : Number(n).toFixed(2).replace('.', ',')} €`;
 
+/**
+ * Remise d'un code promo écrite en clair pour le client et le greffe (audit du 10/12/2026) : « 1er mois offert », jamais le nom
+ * interne du code ni « selon les conditions du code ». `label` vient du tunnel (« 1er mois : 0 € », « -20 % sur le 1er mois »…).
+ */
+export function promoInClear(label) {
+    const text = String(label || '').trim();
+    if (/^1er mois\s*:\s*0\s*€$/i.test(text)) return '1er mois offert';
+    if (/^1re année\s*:\s*0\s*€$/i.test(text)) return '1re année offerte';
+    if (text) return `Remise ${text.replace(/^-/, 'de ')}`;
+    return 'Remise promotionnelle appliquée au premier paiement';
+}
+
 export function describeCurrentPlan(clientData, extra) {
     // Tarif : celui du client (un client souscrit avant novembre 2026 garde son prix d'origine).
     // Nom : toujours le nom actuel de la formule (Scan+ = Confort, Physique+ = Premium).
     const pricing = clientPlanPricing(clientData?.plan, extra);
     const isAnnuel = extra?.frequence === 'annuel';
+    const annualText = pricing.legacy ? "Tarif annuel d'origine conservé (10 mensualités)" : 'Remise annuelle de 20 %';
     let promo = 'Aucune';
-    if (isAnnuel) promo = pricing.legacy ? "Tarif annuel d'origine conservé (10 mensualités)" : 'Remise annuelle de 20 %';
-    else if (extra?.code_promo) {
-        const code = String(extra.code_promo).slice(0, 40);
-        promo = `Code promo ${code} appliqué à la souscription (remise selon les conditions du code)`;
+    if (usesContractRevision(extra)) {
+        // Texte révisé (audit du 10/12/2026) : remise en clair, et un code promo pris en annuel n'est plus passé sous silence.
+        const parts = [];
+        if (isAnnuel) parts.push(annualText);
+        if (extra?.code_promo) parts.push(promoInClear(extra.code_promo_label));
+        if (parts.length) promo = parts.join(' + ');
+    } else if (isAnnuel) {
+        promo = annualText;
+    } else if (extra?.code_promo) {
+        // Contrat signé avant la révision : on regénère le texte qu'il portait à la signature.
+        promo = `Code promo ${String(extra.code_promo).slice(0, 40)} appliqué à la souscription (remise selon les conditions du code)`;
     }
     return {
         id: pricing.id,
@@ -40,23 +64,108 @@ export function describeCurrentPlan(clientData, extra) {
     };
 }
 
-export const buildCurrentContractContent = (doc, clientData, extra, isSigned, signatureImage, dateDebut, signedAtDate, imgData, signProof = null) => {
+/** « 16 décembre 2026 » en heure de Paris, quel que soit le fuseau de l'appareil ; '' si la date est illisible. */
+export function parisLongDate(value) {
+    const d = value ? new Date(value) : null;
+    if (!d || Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Paris' });
+}
+
+/** Date de signature réelle (Europe/Paris) pour un contrat signé regénéré plus tard ; sinon la date fournie. */
+export function contractSignatureDate(extra = {}, fallback = '') {
+    return parisLongDate(extra?.contractSignedAt) || fallback;
+}
+
+/** Haut du champ « date » de Firma au-dessus de la ligne de base de « Fait à Toulouse, le » (mm) : la date tombe sur la ligne. */
+const FIRMA_DATE_ABOVE_BASELINE_MM = 4.2;
+
+/**
+ * `options.firma === true` (contrat NON signé envoyé à Firma, généré côté serveur) : même texte que le contrat à signer, avec des
+ * repères invisibles (blancs, 2 pt) là où Firma place la signature du client, ses paraphes (un par page) ; le cachet du
+ * Domiciliataire est un champ positionné (`sealField`). Le pied de page ne porte plus « Paraphe Domiciliataire » (le cachet n'a
+ * pas de paraphe par page). Renvoie alors `{ firma: { pageCount, signatureFields, initialsFields, sealField } }`.
+ * Sans cette option : dessin strictement identique à avant (PDF identique octet pour octet, tests/firmaBuilderParity.test.js).
+ */
+export const buildCurrentContractContent = (doc, clientData, extra, isSigned, signatureImage, dateDebut, signedAtDate, imgData, signProof = null, options = {}) => {
+    const firma = options?.firma === true;
+    if (firma && isSigned !== false) throw new Error('Firma : contrat non signé uniquement');
+    let signatureFields = 0;
+    let initialsFields = 0;
+    let dateFields = 0;
+    let sealField = null;
+    /** Repère Firma : le coin haut-gauche du champ = (x, ligne de base − taille de police), soit (xMm, topMm). */
+    const drawFirmaAnchor = (token, xMm, topMm) => {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(FIRMA_ANCHOR_FONT_PT);
+        doc.setTextColor(255, 255, 255); // invisible sur fond blanc ; Firma efface aussi le texte du repère
+        doc.text(token, xMm, topMm + FIRMA_ANCHOR_FONT_PT * 25.4 / 72); // ligne de base = haut + taille de police
+    };
+    /**
+     * « Fait à Toulouse, le … » (police 9,5, couleur 15/23/42 posées par l'appelant). Mode normal : ligne identique à avant.
+     * Mode Firma : la date est celle du jour où le client signe, posée par Firma (champ « date » sur un repère invisible juste
+     * après « le ») ; jamais la date de validation du dossier, le PDF étant figé à la création de la demande. Style rétabli après.
+     */
+    const drawPlaceAndDate = (y) => {
+        if (!firma) {
+            doc.text(`Fait à Toulouse, le ${dateSignature}`, 15, y);
+            return;
+        }
+        const lead = 'Fait à Toulouse, le ';
+        doc.text(lead, 15, y);
+        drawFirmaAnchor(FIRMA_ANCHOR_CLIENT_DATE, 15 + doc.getTextWidth(lead), y - FIRMA_DATE_ABOVE_BASELINE_MM);
+        dateFields += 1;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9.5);
+        doc.setTextColor(15, 23, 42);
+    };
+    /** Signature du client dans une annexe : champ 5 mm sous la ligne du nom (ligne de base titreY + 5), puis style rétabli. */
+    const drawFirmaAnnexSignature = (titleY) => {
+        drawFirmaAnchor(FIRMA_ANCHOR_CLIENT_SIGNATURE, 110, titleY + 10);
+        signatureFields += 1;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(71, 85, 105);
+    };
     let currentY = 45;
+    if (isSigned) {
+        // Contrat déjà signé : données figées à la signature, et date de signature d'origine (pas celle du jour).
+        // 1re génération (date pas encore enregistrée) : date de la preuve, posée par le serveur, en heure de Paris — la même
+        // que la ligne « Signé électroniquement … le » (avant : date de l'appareil, parfois la veille hors de France).
+        ({ clientData, extra } = applyContractSnapshot(clientData, extra));
+        signedAtDate = contractSignatureDate(extra, parisLongDate(signProof?.signedAt) || signedAtDate);
+    }
+    // Date de début lue en AAAA-MM-JJ (copie figée comprise) et affichée en heure de Paris : jamais la veille sur un appareil
+    // hors du fuseau français.
+    const sinceIso = String(clientData?.since || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(sinceIso)) dateDebut = parisLongDate(`${sinceIso}T12:00:00Z`) || dateDebut;
     const plan = describeCurrentPlan(clientData, extra);
+    const revised = usesContractRevision(extra);
     const F = EXTRA_FEES_HT;
     const P = PLAN_CATALOG;
 
     const clientName = cleanForPdf(extra.nom ? `${extra.prenom || ''} ${extra.nom}`.trim() : (clientData.name || '[Prénom NOM]'));
-    const companyName = cleanForPdf(String(clientData.company || extra.nomSociete || '[Dénomination]'));
+    // Texte révisé : la raison sociale saisie au dossier (nomSociete, mise à jour par le client dans « informations du contrat »)
+    // passe avant la colonne company, qui n'était pas mise à jour par ce formulaire (PDF signé ≠ contrat regénéré).
+    const companyName = cleanForPdf(String((revised ? (extra.nomSociete || clientData.company) : (clientData.company || extra.nomSociete)) || '[Dénomination]'));
     const siren = String(extra.siren || extra.siret || clientData.siren || clientData.siret || '').replace(/\s/g, '');
-    const villeRcs = cleanForPdf(extra.villeRcs || extra.greffe || extra.ville || 'Toulouse');
-    const immatriculation = siren
-        ? `immatriculée au Registre du Commerce et des Sociétés de ${villeRcs} sous le numéro ${siren.slice(0, 9)}`
-        : 'en cours d’immatriculation';
-    const immatriculationCourte = siren ? siren.slice(0, 9) : 'en cours d’immatriculation';
+    // Ville du greffe : seulement si elle est connue. L'ancienne règle reprenait la ville de domiciliation, fausse pour une
+    // société déjà immatriculée ailleurs qui transfère son siège ; le texte révisé n'invente plus de ville.
+    const villeRcsConnue = cleanForPdf(extra.villeRcs || extra.greffe || '');
+    const villeRcs = revised ? villeRcsConnue : cleanForPdf(extra.villeRcs || extra.greffe || extra.ville || 'Toulouse');
+    // Sans SIREN : « en cours d'immatriculation » seulement pour une création ; une société existante dont le numéro n'a pas
+    // été fourni est « déjà immatriculée » (même règle que l'attestation, texte révisé uniquement).
+    const isCreation = /creation|création/i.test(String(extra.typeProjet || ''));
+    const sansSiren = revised && !isCreation ? 'déjà immatriculée (numéro SIREN à communiquer)' : 'en cours d’immatriculation';
+    const immatriculation = !siren
+        ? sansSiren
+        : villeRcs
+            ? `immatriculée au Registre du Commerce et des Sociétés de ${villeRcs} sous le numéro ${siren.slice(0, 9)}`
+            : `immatriculée au Registre du Commerce et des Sociétés sous le numéro SIREN ${siren.slice(0, 9)}`;
+    const immatriculationCourte = siren ? siren.slice(0, 9) : (revised && !isCreation ? 'numéro SIREN à communiquer' : 'en cours d’immatriculation');
     const clientAddress = cleanForPdf(resolvePersonalAddress(clientData, extra) || '[adresse personnelle]');
     const forwardingAddress = cleanForPdf(resolveForwardingAddress(extra) || 'à renseigner dans l’espace client');
-    const dateNaissance = extra.dateNaissance ? cleanForPdf(new Date(extra.dateNaissance).toLocaleDateString('fr-FR')) : '[date de naissance]';
+    // AAAA-MM-JJ → JJ/MM/AAAA sans passer par Date (un navigateur hors fuseau de Paris affichait la veille).
+    const dateNaissance = extra.dateNaissance ? cleanForPdf(formatDateFr(extra.dateNaissance)) : '[date de naissance]';
     const lieuNaissance = cleanForPdf(extra.lieuNaissance || '[lieu de naissance]');
     const nationalite = cleanForPdf(extra.nationalite || '[nationalité]');
     const fonction = cleanForPdf(extra.qualite || '[fonction]');
@@ -80,7 +189,17 @@ export const buildCurrentContractContent = (doc, clientData, extra, isSigned, si
         doc.setFontSize(8);
         doc.setTextColor(148, 163, 184);
         if (!isSigned) {
-            doc.text('Paraphe Domiciliataire : _________                        Paraphe Domicilié : _________', 15, 275);
+            if (firma) {
+                // Paraphe du client par Firma (champ 16,8 × 8,9 mm sous le contenu, dans le cadre) ; pas de paraphe du Domiciliataire.
+                doc.text('Paraphe Domicilié :', 130, 275);
+                drawFirmaAnchor(FIRMA_ANCHOR_CLIENT_INITIALS, 158, 272);
+                initialsFields += 1;
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(8);
+                doc.setTextColor(148, 163, 184);
+            } else {
+                doc.text('Paraphe Domiciliataire : _________                        Paraphe Domicilié : _________', 15, 275);
+            }
         }
     };
 
@@ -218,7 +337,10 @@ export const buildCurrentContractContent = (doc, clientData, extra, isSigned, si
     addParagraph("Les sommes versées ne sont pas remboursables en cas de résiliation par le Domicilié, y compris pour un abonnement annuel résilié en cours de période ; les Prestations restent alors fournies jusqu'au terme de la période payée. Lorsque le Domiciliataire met fin au Contrat sans faute du Domicilié, notamment en cas de cessation d'activité ou de perte de son agrément, il rembourse les sommes correspondant aux mois entiers non utilisés.");
 
     addSub('4.2 Modalités de paiement');
-    addParagraph('Le paiement des Prestations est réalisé par carte bancaire ou par prélèvement SEPA. Le Domicilié maintient un moyen de paiement valide pendant toute la durée du Contrat.');
+    // Révision de décembre 2026 : seul le paiement par carte est proposé (un contrat déjà signé garde son texte).
+    addParagraph(revised
+        ? 'Le paiement des Prestations est réalisé par carte bancaire. Le Domicilié maintient un moyen de paiement valide pendant toute la durée du Contrat.'
+        : 'Le paiement des Prestations est réalisé par carte bancaire ou par prélèvement SEPA. Le Domicilié maintient un moyen de paiement valide pendant toute la durée du Contrat.');
     addParagraph("Pour les abonnements mensuels, le paiement est dû à la date anniversaire du Contrat. Pour les abonnements annuels, le paiement de l'abonnement est réalisé en une seule fois lors de la souscription aux Prestations, puis à chaque renouvellement.");
     addParagraph("Les prestations complémentaires sont facturées le mois suivant leur réalisation : sur la facture d'abonnement suivante pour les abonnements mensuels, sur une facture distincte en fin de mois pour les abonnements annuels.");
     addParagraph("Lorsque le Contrat est conclu par une personne physique pour le compte d'une société en cours de création, la personne physique ayant agi au nom et pour le compte de ladite société reste seule engagée par la signature du Contrat. Lorsque la preuve d'immatriculation du Domicilié (le Kbis ou équivalent) aura été reçue par le Domiciliataire, le Contrat sera considéré comme conclu dès l'origine par ladite société.");
@@ -249,13 +371,82 @@ export const buildCurrentContractContent = (doc, clientData, extra, isSigned, si
     addTitle('ARTICLE 9 : LITIGES');
     addParagraph('Tous les litiges auxquels le présent Contrat pourrait donner lieu, concernant tant sa validité, son interprétation, son exécution, sa résiliation, leurs conséquences et leurs suites, seront soumis à la compétence du tribunal de commerce de Toulouse.');
 
+    /** Signature du client (agrandie : 85 × 27 mm) et, dessous, la preuve de signature électronique sur deux lignes. */
+    const drawClientSignature = (x, y) => {
+        if (!signatureImage) return;
+        try { doc.addImage(signatureImage, 'PNG', x, y, 85, 27.2); } catch { /* signature facultative */ }
+        if (!signProof) return;
+        const dateObj = new Date(signProof.signedAt);
+        const valid = !Number.isNaN(dateObj.getTime());
+        // Heure de Paris quel que soit le fuseau de l'appareil qui génère le PDF (même heure que « Fait à Toulouse »).
+        const pDate = valid ? dateObj.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Paris' }) : '';
+        const pTime = valid ? dateObj.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' }) : '';
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
+        doc.setTextColor(71, 85, 105);
+        doc.text(cleanForPdf(`Signé électroniquement par ${signProof.signeeName || clientName}`), x, y + 31);
+        const when = valid ? `le ${pDate} à ${pTime} ` : '';
+        const ipLine = doc.splitTextToSize(cleanForPdf(`${when}depuis l'IP ${signProof.ipAddress || 'inconnue'}`), 88);
+        doc.text(ipLine, x, y + 34.5);
+        doc.setTextColor(0, 0, 0);
+    };
+    /** Signature du Domiciliataire : nom et qualité du représentant, société, agrément, date (plus de simple cadre « signé en ligne »). */
+    const drawProviderSignature = (x, y) => {
+        doc.setFont('times', 'italic');
+        doc.setFontSize(20);
+        doc.setTextColor(15, 23, 90);
+        doc.text('Ludovic Cassin', x + 2, y + 12);
+        doc.setDrawColor(37, 99, 235);
+        doc.setLineWidth(0.4);
+        doc.line(x, y + 16, x + 70, y + 16);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
+        doc.setTextColor(71, 85, 105);
+        doc.text('Ludovic CASSIN, Président de CASSIN LUDOVIC, SAS', x, y + 20);
+        doc.text(cleanForPdf(`Domiciliation Pas Cher · Agrément préfectoral ${AGREMENT_NUMBER}`), x, y + 23.5);
+        doc.text(cleanForPdf(`Signé électroniquement pour le Domiciliataire le ${dateSignature}`), x, y + 27);
+        doc.setTextColor(0, 0, 0);
+    };
+
+    /**
+     * Contrat signé AVANT la révision de décembre 2026 : on redessine le bloc tel qu'il était à la signature (cadre « contrat
+     * signé en ligne », signature du client 70 × 20, preuve sur une ligne en Annexe 1). Jamais une signature du Domiciliataire
+     * ajoutée après coup sur un document déjà signé.
+     */
+    const drawLegacyProviderFrame = (x, y) => {
+        doc.setDrawColor(37, 99, 235);
+        doc.setTextColor(37, 99, 235);
+        doc.setLineWidth(0.6);
+        doc.rect(x, y, 45, 20);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.text('DOMICILIATION PAS CHER', x + 22.5, y + 6, { align: 'center' });
+        doc.text('CONTRAT SIGNÉ EN LIGNE', x + 22.5, y + 12, { align: 'center' });
+        doc.text('AGRÉÉ PRÉFECTURE 31', x + 22.5, y + 18, { align: 'center' });
+        doc.setTextColor(0, 0, 0);
+    };
+    const drawLegacyClientSignature = (x, y, withProof) => {
+        if (!signatureImage) return;
+        try { doc.addImage(signatureImage, 'PNG', x, y, 70, 20); } catch { /* signature facultative */ }
+        if (!withProof || !signProof) return;
+        const dateObj = new Date(signProof.signedAt);
+        const valid = !Number.isNaN(dateObj.getTime());
+        const pDate = valid ? dateObj.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Paris' }) : '';
+        const pTime = valid ? dateObj.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' }) : '';
+        doc.setFontSize(6);
+        doc.setTextColor(100, 100, 100);
+        doc.text(`Signé électroniquement par ${cleanForPdf(signProof.signeeName || clientName)} le ${pDate} à ${pTime} depuis l'IP ${signProof.ipAddress}`, x, y + 25);
+        doc.setTextColor(0, 0, 0);
+        doc.setFontSize(10);
+    };
+
     // ---------------- SIGNATURES ----------------
     currentY += 8;
-    checkPageBreak(45);
+    checkPageBreak(70);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
     doc.setTextColor(15, 23, 42);
-    doc.text(`Fait à Toulouse, le ${dateSignature}`, 15, currentY);
+    drawPlaceAndDate(currentY);
     currentY += 12;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10.5);
@@ -265,21 +456,29 @@ export const buildCurrentContractContent = (doc, clientData, extra, isSigned, si
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
     doc.setTextColor(71, 85, 105);
-    doc.text('Ludovic CASSIN', 15, currentY);
+    doc.text(revised ? 'Ludovic CASSIN, Président' : 'Ludovic CASSIN', 15, currentY);
     doc.text(clientName, 110, currentY);
+    if (firma) {
+        // Signature du client (84 × 23,8 mm, 7 mm sous la ligne du nom : jamais par-dessus) et cachet du Domiciliataire en face.
+        drawFirmaAnchor(FIRMA_ANCHOR_CLIENT_SIGNATURE, 110, currentY + 7);
+        signatureFields += 1;
+        sealField = {
+            page_number: doc.getNumberOfPages(),
+            position: { x: mmToPctX(15), y: mmToPctY(currentY + 7), width: FIRMA_FIELD_SIZE.seal.width, height: FIRMA_FIELD_SIZE.seal.height },
+        };
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(71, 85, 105);
+    }
     if (isSigned) {
         doc.text('(Signature précédée de « Bon pour accord »)', 110, currentY + 5);
-        doc.setDrawColor(37, 99, 235);
-        doc.setTextColor(37, 99, 235);
-        doc.setLineWidth(0.6);
-        doc.rect(15, currentY + 5, 45, 20);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.5);
-        doc.text('DOMICILIATION PAS CHER', 37.5, currentY + 11, { align: 'center' });
-        doc.text('CONTRAT SIGNÉ EN LIGNE', 37.5, currentY + 17, { align: 'center' });
-        doc.text('AGRÉÉ PRÉFECTURE 31', 37.5, currentY + 23, { align: 'center' });
-        if (signatureImage) {
-            try { doc.addImage(signatureImage, 'PNG', 110, currentY + 7, 70, 20); } catch { /* signature facultative */ }
+        if (revised) {
+            drawProviderSignature(15, currentY + 5);
+            drawClientSignature(110, currentY + 7);
+            currentY += 48;
+        } else {
+            drawLegacyProviderFrame(15, currentY + 5);
+            drawLegacyClientSignature(110, currentY + 7, false);
         }
     }
 
@@ -378,7 +577,12 @@ export const buildCurrentContractContent = (doc, clientData, extra, isSigned, si
     addTitle('Offre souscrite');
     doc.setFillColor(239, 246, 255);
     doc.setDrawColor(191, 219, 254);
-    doc.roundedRect(15, currentY, 180, 28, 2, 2, 'FD');
+    // La ligne de remise est repliée à la largeur du cadre (elle en dépassait : audit du 10/12/2026).
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    const promoLines = doc.splitTextToSize(cleanForPdf(`Offre promotionnelle appliquée : ${plan.promo}`), 168);
+    const offerBoxHeight = 22 + promoLines.length * 5;
+    doc.roundedRect(15, currentY, 180, offerBoxHeight, 2, 2, 'FD');
     doc.setTextColor(30, 64, 175);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10.5);
@@ -387,14 +591,14 @@ export const buildCurrentContractContent = (doc, clientData, extra, isSigned, si
     doc.setFontSize(9.5);
     doc.text(cleanForPdf(`Périodicité : ${plan.periodicite}`), 20, currentY + 13);
     doc.text(fixEuro(cleanForPdf(`Tarif : ${euro(plan.tarifHt)} HT / ${plan.unite}`)), 20, currentY + 19);
-    doc.text(cleanForPdf(`Offre promotionnelle appliquée : ${plan.promo}`), 20, currentY + 25);
-    currentY += 38;
-    checkPageBreak(35);
+    doc.text(promoLines, 20, currentY + 25);
+    currentY += offerBoxHeight + 10;
+    checkPageBreak(55);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
     doc.setTextColor(15, 23, 42);
-    doc.text(`Fait à Toulouse, le ${dateSignature}`, 15, currentY);
+    drawPlaceAndDate(currentY);
     currentY += 10;
     doc.setFont('helvetica', 'bold');
     doc.text('Le Domicilié', 110, currentY);
@@ -402,17 +606,55 @@ export const buildCurrentContractContent = (doc, clientData, extra, isSigned, si
     doc.setFontSize(9);
     doc.setTextColor(71, 85, 105);
     doc.text(clientName, 110, currentY + 5);
-    if (isSigned && signatureImage) {
-        try { doc.addImage(signatureImage, 'PNG', 110, currentY + 8, 70, 20); } catch { /* signature facultative */ }
-        if (signProof) {
-            const dateObj = new Date(signProof.signedAt);
-            const pDate = dateObj.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
-            const pTime = dateObj.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-            doc.setFontSize(6);
-            doc.setTextColor(100, 100, 100);
-            doc.text(`Signé électroniquement par ${cleanForPdf(signProof.signeeName || clientName)} le ${pDate} à ${pTime} depuis l'IP ${signProof.ipAddress}`, 110, currentY + 33);
-            doc.setTextColor(0, 0, 0);
-            doc.setFontSize(10);
-        }
+    if (firma) drawFirmaAnnexSignature(currentY);
+    if (isSigned) {
+        if (revised) drawClientSignature(110, currentY + 8);
+        else drawLegacyClientSignature(110, currentY + 8, true);
+    }
+
+    // ---------------- ANNEXE 2 (révision de décembre 2026) ----------------
+    // Attestation sur l'honneur R123-168 : lieu de conservation des documents comptables et lieux d'activité, d'après les
+    // réponses du formulaire d'inscription. Absente d'un contrat signé avant la révision, ou si le client n'a pas répondu.
+    if (revised && hasCompanyQuestions(extra)) {
+        const answers = summarizeCompanyQuestions(extra, { lang: 'fr', homeAddress: resolvePersonalAddress(clientData, extra) });
+        doc.addPage();
+        drawHeaderFooter();
+        currentY = 45;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(14);
+        doc.setTextColor(15, 23, 42);
+        doc.text('Annexe 2 — Attestation sur l\'honneur', 105, currentY, { align: 'center' });
+        currentY += 6;
+        doc.setFontSize(10);
+        doc.text('Lieu de conservation des documents comptables et lieux d\'activité', 105, currentY, { align: 'center' });
+        currentY += 10;
+        addParagraph(`Je soussigné(e) ${clientName}, agissant en qualité de ${fonction} de ${companyName}, atteste sur l'honneur, conformément à l'article R123-168 du Code de commerce, l'exactitude des informations suivantes :`);
+        currentY += 2;
+        addTitle('Lieu de conservation des documents comptables');
+        // cleanForPdf supprime les tirets longs et les points médians : on met des virgules avant.
+        addParagraph(cleanForPdf((answers.accounting || 'Non renseigné').replace(/\s+[—–]\s+/g, ', ')));
+        addTitle('Lieux d\'exercice de l\'activité');
+        addParagraph(cleanForPdf((answers.activity || 'Non renseigné').replace(/\s+·\s+/g, ', ')));
+        currentY += 2;
+        addParagraph("Le Domiciliataire ne conserve pas les documents comptables du Domicilié. Le Domicilié s'engage à les présenter à l'adresse de domiciliation en cas de vérification par l'administration, et à informer sans délai le Domiciliataire de toute modification de ces informations.");
+        currentY += 6;
+        checkPageBreak(50);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9.5);
+        doc.setTextColor(15, 23, 42);
+        drawPlaceAndDate(currentY);
+        currentY += 10;
+        doc.setFont('helvetica', 'bold');
+        doc.text('Le Domicilié', 110, currentY);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(71, 85, 105);
+        doc.text(clientName, 110, currentY + 5);
+        if (firma) drawFirmaAnnexSignature(currentY);
+        if (isSigned) drawClientSignature(110, currentY + 8);
+    }
+
+    if (firma) {
+        return { firma: { pageCount: doc.getNumberOfPages(), signatureFields, initialsFields, dateFields, sealField } };
     }
 };

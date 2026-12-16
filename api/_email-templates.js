@@ -77,14 +77,18 @@ export function buildDocumentRequestEmail({ nom, missing, isCreation, contractSi
         : '';
     const reminderLine = reminderDay
         ? (isLast
-            ? `Ceci est notre dernier rappel : sans ${several ? 'ces documents' : 'ce document'}, nous ne pourrons pas maintenir votre domiciliation.`
+            // Avant validation, la domiciliation n'a pas commencé : on ne parle pas de la « maintenir ».
+            ? (preValidation
+                ? `Ceci est notre dernier rappel : sans ${several ? 'ces documents' : 'ce document'}, nous ne pourrons pas valider votre dossier ni démarrer votre domiciliation (aucun prélèvement tant qu'il n'est pas validé).`
+                : `Ceci est notre dernier rappel : sans ${several ? 'ces documents' : 'ce document'}, nous ne pourrons pas maintenir votre domiciliation.`)
             : `Petit rappel : nous n'avons pas encore reçu ${several ? 'ces documents' : 'ce document'}.`)
         : '';
 
     const missingLabel = several ? 'des documents manquent' : 'il manque un document';
+    const purpose = preValidation ? 'pour valider votre dossier' : 'pour finaliser votre domiciliation';
     const subject = isLast
-        ? `Dernier rappel : ${missingLabel} pour finaliser votre domiciliation`
-        : `${missingLabel.charAt(0).toUpperCase()}${missingLabel.slice(1)} pour finaliser votre domiciliation`;
+        ? `Dernier rappel : ${missingLabel} ${purpose}`
+        : `${missingLabel.charAt(0).toUpperCase()}${missingLabel.slice(1)} ${purpose}`;
     const justif = several ? 'ces justificatifs' : 'ce justificatif';
 
     const opening = preValidation
@@ -282,7 +286,7 @@ export function buildWelcomeEmail({ nom, baseUrl, email, cardSaved = false }) {
     // Depuis le 14/12/2026 : carte enregistrée sans débit, justificatifs déposés dans l'espace client, 1er paiement à la validation.
     const steps = cardSaved
         ? [
-            ['Déposez vos justificatifs', 'depuis votre espace client, rubrique « Mes documents » : pièce d\'identité (recto et verso) et justificatif de domicile de moins de 3 mois. Ajoutez vos statuts ou votre extrait Kbis si vous les avez déjà.'],
+            ['Complétez vos justificatifs si besoin', 'depuis votre espace client, rubrique « Mes documents » : pièce d\'identité (recto et verso), justificatif de domicile de moins de 3 mois, et vos statuts ou votre extrait Kbis si vous les avez déjà.'],
             ['Vérification de votre dossier', 'notre équipe le contrôle, en général sous 24 h ouvrées après réception des pièces. Vous recevrez un email dès sa validation.'],
             ['Premier paiement', 'il est prélevé sur la carte enregistrée uniquement à la validation. Dossier refusé : rien n\'est débité.'],
             ['Signature du contrat', 'une fois le dossier validé, signez électroniquement votre contrat de domiciliation depuis la même rubrique.'],
@@ -311,7 +315,7 @@ export function buildWelcomeEmail({ nom, baseUrl, email, cardSaved = false }) {
 
 /* ---------- Dossier validé ---------- */
 
-export function buildApprovalEmail({ nom, baseUrl, email, amountCharged, frequence, paymentActionUrl }) {
+export function buildApprovalEmail({ nom, baseUrl, email, amountCharged, frequence, paymentActionUrl, promoLabel = '' }) {
     const url = withProof(clientSpace(baseUrl), email);
     const subject = 'Votre dossier de domiciliation est validé';
     const addressText = DOMICILIATION_ADDRESS_LINES.join('\n');
@@ -319,7 +323,14 @@ export function buildApprovalEmail({ nom, baseUrl, email, amountCharged, frequen
     const period = frequence === 'annuel' ? 'pour la première année' : 'pour le premier mois';
     const paymentLine = paymentActionUrl
         ? `Votre banque demande une confirmation pour le premier paiement${Number.isFinite(Number(amountCharged)) ? ` de ${formatEuro(amountCharged)} TTC` : ''} : confirmez-le ici : ${paymentActionUrl}`
-        : (Number.isFinite(Number(amountCharged)) ? `Le premier paiement de ${formatEuro(amountCharged)} TTC ${period} a été prélevé aujourd'hui sur la carte enregistrée lors de votre inscription.` : '');
+        : (!Number.isFinite(Number(amountCharged)) ? ''
+            // Code promo « 1er mois offert » : rien n'est prélevé aujourd'hui ; jamais « 0,00 € prélevé ».
+            : Number(amountCharged) <= 0
+                // Code valable plusieurs mois (« -100 % pendant 3 mois ») : on reprend son libellé, sans parler du « premier mois ».
+                ? (promoLabel && !/^1(er mois|re année)\s*:\s*0\s*€$/i.test(promoLabel)
+                    ? `Grâce à votre code promo (${promoLabel}), rien n'a été prélevé aujourd'hui.`
+                    : `Grâce à votre code promo, ${frequence === 'annuel' ? 'votre première année est offerte' : 'votre premier mois est offert'} : rien n'a été prélevé aujourd'hui. Les paiements suivants seront prélevés sur la carte enregistrée lors de votre inscription.`)
+                : `Le premier paiement de ${formatEuro(amountCharged)} TTC ${period} a été prélevé aujourd'hui sur la carte enregistrée lors de votre inscription.`);
     const text = `${greetingText(nom)}\n\nBonne nouvelle : votre dossier de domiciliation est validé.${paymentLine ? `\n\n${paymentLine}` : ''}\n\nVotre adresse de domiciliation, à communiquer en entier à vos correspondants (précédée du nom de votre société), bâtiment et lot compris :\n\n${addressText}\n\nSans le bâtiment et le numéro de lot, votre courrier risque de ne pas être distribué.\n\nDepuis votre espace client, vous consultez vos documents et suivez la réception de votre courrier : ${url}\n${accessBlockText(baseUrl, email)}\n\nMerci pour votre confiance.\n\n${signatureText()}`;
     const html = `
         ${heading('Votre dossier est validé')}
@@ -341,16 +352,23 @@ export function buildApprovalEmail({ nom, baseUrl, email, amountCharged, frequen
 
 /* ---------- Dossier refusé (inscription carte d'abord : rien n'a été prélevé) ---------- */
 
-export function buildDemandeRefusedEmail({ nom, reason }) {
+export function buildDemandeRefusedEmail({ nom, reason, alreadyCharged = false }) {
     const subject = 'Votre demande de domiciliation n’a pas pu être acceptée';
     const why = String(reason ?? '').trim();
-    const text = `${greetingText(nom)}\n\nAprès examen, nous ne pouvons pas donner suite à votre demande de domiciliation.${why ? `\n\nMotif : ${why}` : ''}\n\nAucun montant n'a été prélevé : la carte enregistrée lors de votre inscription a été supprimée et aucun abonnement n'a été créé.\n\nSi vous pensez qu'il s'agit d'une erreur ou souhaitez des précisions, répondez simplement à cet email ou appelez-nous au ${PHONE_DISPLAY}.\n\n${signatureText()}`;
+    // Dossier déjà payé (ancienne inscription, ou 1er paiement déjà prélevé) : on ne dit jamais « rien n'a été prélevé ».
+    const moneyText = alreadyCharged
+        ? "Votre abonnement a été annulé : aucun nouveau prélèvement ne sera effectué. Concernant le paiement déjà effectué, notre équipe revient vers vous."
+        : "Aucun montant n'a été prélevé : la carte enregistrée lors de votre inscription a été supprimée et aucun abonnement n'a été créé.";
+    const moneyHtml = alreadyCharged
+        ? "<strong>Votre abonnement a été annulé</strong> : aucun nouveau prélèvement ne sera effectué. Concernant le paiement déjà effectué, notre équipe revient vers vous."
+        : "<strong>Aucun montant n'a été prélevé</strong> : la carte enregistrée lors de votre inscription a été supprimée et aucun abonnement n'a été créé.";
+    const text = `${greetingText(nom)}\n\nAprès examen, nous ne pouvons pas donner suite à votre demande de domiciliation.${why ? `\n\nMotif : ${why}` : ''}\n\n${moneyText}\n\nSi vous pensez qu'il s'agit d'une erreur ou souhaitez des précisions, répondez simplement à cet email ou appelez-nous au ${PHONE_DISPLAY}.\n\n${signatureText()}`;
     const html = `
         ${heading('Demande de domiciliation non acceptée')}
         <p>${greetingHtml(nom)}</p>
         <p>Après examen, nous ne pouvons pas donner suite à votre demande de domiciliation.</p>
         ${why ? infoBox(`<strong>Motif :</strong> ${escapeMultiline(why)}`) : ''}
-        <p><strong>Aucun montant n'a été prélevé</strong> : la carte enregistrée lors de votre inscription a été supprimée et aucun abonnement n'a été créé.</p>
+        <p>${moneyHtml}</p>
         <p>Si vous pensez qu'il s'agit d'une erreur ou souhaitez des précisions, répondez simplement à cet email ou appelez-nous au <a href="${PHONE_HREF}">${PHONE_DISPLAY}</a>.</p>
         ${signatureHtml()}`;
     return { subject, text, html };
@@ -376,15 +394,26 @@ export function buildCardDeclinedEmail({ nom, baseUrl, reason }) {
 
 /* ---------- Contrat signé ---------- */
 
-export function buildPostSignatureEmail({ nom, baseUrl }) {
+/**
+ * `withAttachment` : le contrat scellé (signature Firma) est joint à l'email par le serveur
+ * (deliverEmail, option `attachments`). Sans pièce jointe, le contenu est celui d'avant.
+ */
+export function buildPostSignatureEmail({ nom, baseUrl, withAttachment = false }) {
     const url = clientSpace(baseUrl, 'docs');
     const subject = 'Votre contrat de domiciliation est signé';
     const docs = 'pièce d\'identité, justificatif de domicile de moins de 3 mois, statuts et extrait Kbis';
-    const text = `${greetingText(nom)}\n\nNous vous confirmons la signature de votre contrat de domiciliation. Il est disponible dans votre espace client, rubrique « Mes documents ».\n\nSi ce n'est pas déjà fait, déposez-y aussi vos pièces justificatives (${docs}) pour finaliser votre dossier.\n\nAccéder à mes documents : ${url}\n\n${signatureText()}`;
+    const attachedLead = 'Nous vous confirmons la signature de votre contrat de domiciliation. Vous le trouverez en pièce jointe (PDF scellé, avec son certificat de signature) ; il reste disponible dans votre espace client, rubrique';
+    const leadText = withAttachment
+        ? `${attachedLead} « Mes documents ».`
+        : 'Nous vous confirmons la signature de votre contrat de domiciliation. Il est disponible dans votre espace client, rubrique « Mes documents ».';
+    const leadHtml = withAttachment
+        ? `${escapeHtml(attachedLead)} <strong>« Mes documents »</strong>.`
+        : 'Nous vous confirmons la signature de votre contrat de domiciliation. Il est disponible dans votre espace client, rubrique <strong>« Mes documents »</strong>.';
+    const text = `${greetingText(nom)}\n\n${leadText}\n\nSi ce n'est pas déjà fait, déposez-y aussi vos pièces justificatives (${docs}) pour finaliser votre dossier.\n\nAccéder à mes documents : ${url}\n\n${signatureText()}`;
     const html = `
         ${heading('Votre contrat est signé')}
         <p>${greetingHtml(nom)}</p>
-        <p>Nous vous confirmons la signature de votre contrat de domiciliation. Il est disponible dans votre espace client, rubrique <strong>« Mes documents »</strong>.</p>
+        <p>${leadHtml}</p>
         <p>Si ce n'est pas déjà fait, déposez-y aussi vos pièces justificatives (${escapeHtml(docs)}) pour finaliser votre dossier.</p>
         ${emailButton(url, 'Accéder à mes documents')}
         ${signatureHtml()}`;

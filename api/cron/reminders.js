@@ -9,6 +9,7 @@ import { buildRenewalReminderEmail } from '../_email-templates.js';
 import { addCalendarMonths } from '../../shared/paymentGrace.js';
 import { runHealthCheck } from '../_health-check.js';
 import { processMailNotifications, processDocumentRequests, processSouscriptionLeads, processPendingPayments, processReviewRequests, processProcurationDeposits, processSignupDocuments } from '../_notifications.js';
+import { processFirmaCatchUp } from '../_firma-catchup.js';
 
 const DAILY_RUN_HOUR_UTC = 8;
 
@@ -24,8 +25,14 @@ export function getParisHour(date = new Date()) {
 
 /** Passage quotidien long (Clerk, Stripe par client) : la durée par défaut de Vercel (10 s) ne suffit pas. */
 export const config = { maxDuration: 60 };
+/**
+ * Le rattrapage Firma passe EN DERNIER et doit avoir fini 50 s après le début de l'appel (10 s de marge sur maxDuration) :
+ * une panne ou une lenteur de Firma ne peut jamais empêcher le récap courrier, les relances, les impayés ni le contrôle de santé.
+ */
+export const FIRMA_CATCHUP_DEADLINE_MS = 50_000;
 
 export default async function handler(req, res) {
+    const handlerStartedAt = Date.now();
     // Vercel envoie CRON_SECRET en Bearer sur chaque invocation planifiée. Sans ce secret
     // l'URL est publiquement appelable, et ce cron envoie des emails aux clients : on refuse
     // donc de tourner s'il n'est pas configuré, plutôt que de laisser l'endpoint ouvert.
@@ -43,6 +50,17 @@ export default async function handler(req, res) {
     const from = getSmtpConfig()?.from;
     const baseUrl = process.env.PUBLIC_SITE_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : getBaseUrl(req));
     const ctx = { conn, transporter, from, baseUrl };
+    const hourly = {};
+    // Signature Firma : rattrapage des contrats signés dont la finalisation a été manquée (webhook perdu : Firma ne
+    // réessaie que 3 fois ; onglet fermé). Toutes les heures, jour et nuit, APRÈS les autres tâches et avec une heure limite.
+    // Sans FIRMA_API_KEY : rien (aucune requête).
+    const firmaCatchUp = async () => {
+        try {
+            Object.assign(hourly, await processFirmaCatchUp({ conn, baseUrl, deadline: handlerStartedAt + FIRMA_CATCHUP_DEADLINE_MS }));
+        } catch (err) {
+            console.error('Cron processFirmaCatchUp:', err);
+        }
+    };
     // Stripe facultatif pour les relances de lien de paiement : sert à détecter un client qui a déjà payé.
     const optionalStripe = () => { try { return getStripe(); } catch { return null; } };
 
@@ -50,7 +68,6 @@ export default async function handler(req, res) {
     // La nuit, les envois attendent le premier passage du matin.
     const parisHour = getParisHour();
     const hourlyTasks = parisHour >= 8 && parisHour <= 20 ? [processMailNotifications, processSouscriptionLeads] : [];
-    const hourly = {};
     for (const task of hourlyTasks) {
         try {
             Object.assign(hourly, await task(ctx));
@@ -61,6 +78,7 @@ export default async function handler(req, res) {
 
     const runDaily = new Date().getUTCHours() === DAILY_RUN_HOUR_UTC || req.query?.daily === '1';
     if (!runDaily) {
+        await firmaCatchUp();
         return res.status(200).json({ success: true, daily: false, ...hourly });
     }
 
@@ -77,6 +95,7 @@ export default async function handler(req, res) {
         stripe = getStripe();
     } catch (error) {
         console.error('Cron: Stripe indisponible:', error);
+        await firmaCatchUp();
         return res.status(500).json({ error: 'Stripe indisponible' });
     }
 
@@ -96,13 +115,16 @@ export default async function handler(req, res) {
         console.error('Cron: contrôle de santé:', error);
     }
 
+    let dunning;
     try {
-        const dunning = await processFailedPayments(stripe, { conn });
-        return res.status(200).json({ success: true, daily: true, remindersSent, ...hourly, ...dunning });
+        dunning = await processFailedPayments(stripe, { conn });
     } catch (error) {
         console.error('Cron: relances impayés:', error);
+        await firmaCatchUp();
         return res.status(500).json({ error: 'Relances impayés en échec' });
     }
+    await firmaCatchUp();
+    return res.status(200).json({ success: true, daily: true, remindersSent, ...hourly, ...dunning });
 }
 
 function safeEqual(a, b) {

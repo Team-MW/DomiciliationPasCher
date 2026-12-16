@@ -18,7 +18,7 @@ import MailTab from './components/MailTab';
 import DossierClient from './components/DossierClient';
 import CreateClientModal from './components/CreateClientModal';
 import { DemandeDetailsModal } from './components/DemandesTab';
-import { REFUSE_CONFIRM_TEXT, approvalSummary, refusalSummary } from './components/demandeMessages';
+import { refuseConfirmText, refusalSummary, approveDemande, approvalAlert, approvalFailureAlert, refusalFailureText } from './components/demandeMessages';
 
 import { isAdminEmail } from '../../utils/adminEmail';
 import EmailVerifyPanel from '../EspaceClient/components/EmailVerifyPanel';
@@ -349,29 +349,27 @@ export default function Admin() {
                     <DemandeDetailsModal 
                         demande={selectedDemande} 
                         onClose={() => setSelectedDemande(null)} 
+                        onMessagesRead={refreshData}
                         onAccept={async (id) => {
                             setLoadingId(id);
                             try {
-                                const created = await adminDataService.traiterDemande(id);
+                                const created = await approveDemande(adminDataService, id, showConfirm);
                                 refreshData();
                                 setSelectedDemande(null);
-                                if (!created) {
-                                    // 2e clic « Approuver » (autre onglet, autre admin) : rien ne s'est passé, ne pas dire le contraire.
-                                    await showAlert('Cette demande a déjà été traitée (ou n’existe plus) : aucun email n’a été renvoyé.', { title: 'Déjà traitée', isWarning: true });
-                                    return;
-                                }
-                                const emailFailed = created?.emailSent === false;
-                                await showAlert(`${approvalSummary(created)}${emailFailed ? "\n\nAttention : l'email de validation n'a pas pu être envoyé. Vérifiez la configuration SMTP." : "\n\nL'email de validation a été envoyé."}`,
-                                    emailFailed ? { title: 'Email non envoyé', isWarning: true } : { title: 'Dossier validé' });
+                                // 2e clic « Approuver » (autre onglet, autre admin) : rien ne s'est passé, ne pas dire le contraire.
+                                const { text, options } = approvalAlert(created);
+                                await showAlert(text, options);
                             } catch (err) {
                                 console.error('Validation de la demande :', err);
-                                await showAlert(`La demande n’a pas pu être validée : ${err?.message || 'erreur inconnue'}. Vérifiez la liste des clients avant de réessayer (pour éviter un doublon).`, { title: 'Échec de la validation', isDanger: true });
+                                refreshData(); // carte refusée : badge visible tout de suite
+                                const { text, options } = approvalFailureAlert(err);
+                                await showAlert(text, options);
                             } finally {
                                 setLoadingId(null);
                             }
                         }}
                         onReject={async (id) => {
-                            const confirmed = await showConfirm(REFUSE_CONFIRM_TEXT, { isDanger: true, title: 'Refuser le dossier', confirmText: 'Refuser le dossier' });
+                            const confirmed = await showConfirm(refuseConfirmText(selectedDemande || demandes.find((x) => x.id === id)), { isDanger: true, title: 'Refuser le dossier', confirmText: 'Refuser le dossier' });
                             if (confirmed) {
                                 setLoadingId(id);
                                 try {
@@ -381,7 +379,7 @@ export default function Admin() {
                                     await showAlert(refusalSummary(report), report?.alreadyCharged ? { title: 'Remboursement à faire', isWarning: true } : { title: 'Dossier refusé' });
                                 } catch (err) {
                                     console.error('Refus de la demande :', err);
-                                    await showAlert('La demande n’a pas pu être refusée. Réessayez.', { isDanger: true });
+                                    await showAlert(refusalFailureText(err), { isDanger: true });
                                 } finally {
                                     setLoadingId(null);
                                 }

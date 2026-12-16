@@ -74,7 +74,8 @@ export function getContractLegalFields(clientData) {
     if (!cName) missing.push('name');
     if (!compName) missing.push('company');
     if (!address) missing.push('address');
-    if (!nationalite) missing.push('nationalite');
+    // « Autre (UE) » / « Hors UE » (anciennes inscriptions) sont des catégories, pas une nationalité : à préciser avant la signature.
+    if (!nationalite || /^(autre \(ue\)|hors ue)$/i.test(nationalite)) missing.push('nationalite');
     if (!qualite) missing.push('qualite');
     if (!dateNaissance) missing.push('dateNaissance');
     if (!lieuNaissance) missing.push('lieuNaissance');

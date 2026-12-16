@@ -1,3 +1,4 @@
+import { sqlUtcToIso } from '../shared/sqlDates.js';
 import { createClerkClient } from '@clerk/backend';
 import { getDbConn } from './_db.js';
 import { getStripe } from './_stripe-client.js';
@@ -57,7 +58,7 @@ const PUBLIC_METHODS = {
         // Déjà payé (demande payée en attente de validation, ou client en cours) : refuser plutôt que de créer
         // une 2e demande et un 2e abonnement Stripe (brouillon resté dans le navigateur, retour Stripe non vu…).
         if (await ctx.service.hasPaidDossier(demande.email)) {
-            throw new HttpError(409, 'Un dossier déjà payé existe pour cette adresse email : inutile de payer à nouveau. Créez votre accès ou connectez-vous avec cette adresse.');
+            throw new HttpError(409, 'Une inscription est déjà enregistrée pour cette adresse email (carte enregistrée ou abonnement en cours) : inutile de recommencer. Créez votre accès ou connectez-vous avec cette adresse.');
         }
         // Le montant affiché à l'admin est recalculé : il ne vient plus du navigateur.
         const extra = parseExtraInfo(demande.extra_info);
@@ -113,7 +114,37 @@ const CLIENT_OWNED_ARG = {
     updateClientAddress: 0,
 };
 
+const SIGNATURE_REFS = new Set(['contrat_domiciliation', 'procuration_postale']);
+
 const CLIENT_METHODS = {
+    /**
+     * Dernière preuve de signature d'un document (nom, IP, date UTC) pour regénérer un PDF signé à l'identique.
+     * Sert aux signatures antérieures à l'enregistrement de la preuve dans la fiche. Titulaire de la fiche ou admin.
+     */
+    async getSignatureProof(ctx, [clientId, ref]) {
+        if (!ctx.user?.isAdmin && !ctx.ownership.ids.has(String(clientId ?? ''))) throw new HttpError(403, 'Accès refusé');
+        if (!SIGNATURE_REFS.has(String(ref))) throw new HttpError(400, 'Document inconnu');
+        // Preuve de LA signature enregistrée : le journal le plus récent jusqu'à la date de signature de la fiche (+10 min de
+        // marge). Un journal ajouté APRÈS la signature (nom libre envoyé à /api/log-signature) n'est jamais réimprimé.
+        let signedAt = null;
+        try {
+            const client = await ctx.service.getClientById(String(clientId));
+            const ex = parseExtraInfo(client?.extra_info);
+            signedAt = ref === 'contrat_domiciliation' ? ex.contractSignedAt : ex.procurationSignedAt;
+        } catch { /* fiche illisible : pas de borne */ }
+        const bound = signedAt && Number.isFinite(Date.parse(signedAt))
+            ? new Date(Date.parse(signedAt) + 10 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ')
+            : null;
+        const row = ((await ctx.conn.execute(
+            bound
+                ? 'SELECT id, signee_name, ip_address, signed_at FROM signature_logs WHERE client_id = ? AND contract_ref = ? AND signed_at <= ? ORDER BY id DESC LIMIT 1'
+                : 'SELECT id, signee_name, ip_address, signed_at FROM signature_logs WHERE client_id = ? AND contract_ref = ? ORDER BY id DESC LIMIT 1',
+            bound ? [String(clientId), String(ref), bound] : [String(clientId), String(ref)],
+        ).catch(() => ({ rows: [] }))).rows || [])[0];
+        if (!row) return null;
+        return { logId: row.id ?? null, signeeName: row.signee_name || '', ipAddress: row.ip_address || '', signedAt: sqlUtcToIso(row.signed_at) };
+    },
+
     /**
      * ADMIN — comptes de connexion (Clerk) qui pourraient être ceux de ce client : par son adresse ET par son nom.
      * Sert quand « le client s'est inscrit mais ne trouve pas son dossier » : adresse relais iCloud (« Masquer mon
@@ -396,7 +427,7 @@ export function createHandler({ getConn = getDbConn, getAuth = getAuthUser } = {
             if (!user) return res.status(401).json({ error: 'Authentification requise' });
             // Connecté mais email NON vérifié : on le dit (avant : 401 générique, que le site affichait « Aucun dossier trouvé »).
             // Seules actions permises sans email vérifié : prouver son adresse (code envoyé par notre serveur d'emails).
-            if (method === 'sendEmailVerificationCode') return res.status(200).json({ result: await sendEmailVerificationCode(ctx, user.userId) });
+            if (method === 'sendEmailVerificationCode') return res.status(200).json({ result: await sendEmailVerificationCode(ctx, user.userId, { onlyIfNone: args?.[0]?.onlyIfNone === true }) });
             if (method === 'verifyEmailWithProof') return res.status(200).json({ result: await verifyEmailWithProof(ctx, user.userId, args[0]) });
             if (method === 'confirmEmailVerificationCode') return res.status(200).json({ result: await confirmEmailVerificationCode(ctx, user.userId, args[0]) });
             if (!user.email) return res.status(403).json({ error: 'EMAIL_NOT_VERIFIED' });
@@ -446,6 +477,11 @@ export function createHandler({ getConn = getDbConn, getAuth = getAuthUser } = {
             if (err?.code === 'ER_DUP_ENTRY' || /duplicate entry/i.test(err?.message || '')) {
                 return res.status(409).json({ error: /email/i.test(err?.message || '') ? 'Cette adresse email est déjà utilisée par un autre client.' : 'Cet enregistrement existe déjà.' });
             }
+            // Erreurs métier marquées « affichables » par le service (validation d'un dossier : carte refusée, code promo
+            // inutilisable, Stripe indisponible…) : l'admin doit lire la cause, pas « Erreur serveur ».
+            if (err?.expose === true && err?.message) {
+                return res.status(409).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+            }
             // Erreurs métier volontaires (ex. réexpédition hors forfait) : message affichable.
             if (err?.message && /réservée|requise|introuvable/i.test(err.message)) {
                 return res.status(400).json({ error: err.message });
@@ -473,8 +509,21 @@ async function notifyMailDeposit(conn, clientId, req) {
 async function deleteClerkUser(clerkId) {
     const secretKey = readServerEnv('CLERK_SECRET_KEY');
     if (!secretKey) throw new Error('CLERK_SECRET_KEY manquant');
+    const clerk = createClerkClient({ secretKey });
     try {
-        await createClerkClient({ secretKey }).users.deleteUser(clerkId);
+        // Jamais un compte administrateur, quelle que soit l'adresse saisie sur la demande ou la fiche.
+        const user = await clerk.users.getUser(clerkId);
+        const emails = (user?.emailAddresses || []).map((e) => String(e?.emailAddress || '').toLowerCase());
+        if (emails.some((e) => isAdminEmail(e))) {
+            console.warn('[data] suppression refusée : compte de connexion administrateur', clerkId);
+            return;
+        }
+    } catch (err) {
+        if (err?.status === 404) return;
+        throw err;
+    }
+    try {
+        await clerk.users.deleteUser(clerkId);
     } catch (err) {
         if (err?.status !== 404) throw err;
     }

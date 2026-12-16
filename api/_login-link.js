@@ -11,7 +11,7 @@
  */
 import { signupProofToken } from './_signup-proof.js';
 import { sendBrandedMail } from './_email-kit.js';
-import { buildLoginLinkEmail, buildCreateAccessEmail } from './_email-templates.js';
+import { buildLoginLinkEmail, buildCreateAccessEmail, buildAccessActivationEmail } from './_email-templates.js';
 
 export const LOGIN_LINK_TTL_SECONDS = 60 * 60; // 1 h
 export const ACTIVATION_LINK_TTL_SECONDS = 7 * 24 * 60 * 60; // lien du contrôle du matin : 7 jours
@@ -34,6 +34,19 @@ export async function createLoginTicket(clerk, userId, expiresInSeconds = LOGIN_
     if (!clerk || !userId) return null;
     const token = await clerk.signInTokens.createSignInToken({ userId, expiresInSeconds });
     return token?.token || null;
+}
+
+/**
+ * Un jeton de connexion (connexion sans mot de passe) n'est délivré que si le compte ne peut appartenir qu'au titulaire de
+ * l'adresse : adresse VÉRIFIÉE sur ce compte, ou compte sans mot de passe. Sinon, quiconque crée un compte avec l'adresse
+ * d'un client (vérification d'adresse désactivée à l'inscription) recevrait ses accès : le client cliquerait sur un lien
+ * qui l'ouvre dans le compte du tiers, puis ce compte serait relié à sa fiche.
+ */
+export function ticketAllowed(user, email) {
+    if (!user) return false;
+    const target = String(email || '').trim().toLowerCase();
+    const verified = (user.emailAddresses || []).some((e) => String(e?.emailAddress || '').trim().toLowerCase() === target && e?.verification?.status === 'verified');
+    return verified || user.passwordEnabled === false;
 }
 
 async function findClerkUser(clerk, email) {
@@ -68,6 +81,13 @@ export async function sendLoginLink({ conn, clerk, transporter, from, baseUrl, e
     if (isRateLimited && await isRateLimited(email)) return { ok: true, sent: false, reason: 'rate_limited' };
 
     const user = await findClerkUser(clerk, email);
+    if (user && !ticketAllowed(user, email)) {
+        // Compte avec mot de passe et adresse non vérifiée : pas de connexion en 1 clic. Le titulaire de l'adresse se
+        // connecte avec son mot de passe (ou « mot de passe oublié », code envoyé à cette adresse) depuis ce lien.
+        const mail = buildAccessActivationEmail({ nom: user.firstName || '', email, baseUrl, loginUrl: null });
+        await sendBrandedMail(transporter, { conn, from, to: email, clientEmail: email, type: 'login_link', source: 'client', ...mail });
+        return { ok: true, sent: true, kind: 'activation' };
+    }
     if (user) {
         const ticket = await createLoginTicket(clerk, user.id);
         if (!ticket) return { ok: true, sent: false };

@@ -26,7 +26,7 @@ export default {
         currentBadge: 'Formule actuelle',
         switchTo: 'Passer à cette formule',
         switching: 'Mise à jour en cours...',
-        confirmSwitch: 'Confirmer le passage au forfait {plan} ({price} € HT) ? La différence sera ajustée sur Stripe dès maintenant.',
+        confirmSwitch: 'Confirmer le passage au forfait {plan} ({price}) ? La différence sera ajustée sur Stripe dès maintenant.',
         confirmTitle: 'Changer de formule',
         confirmOk: 'Confirmer le changement',
         confirmCancel: 'Annuler',
@@ -36,7 +36,22 @@ export default {
         switchError: 'Impossible de modifier la formule. Réessayez ou contactez le support.',
         pendingHint: 'Le changement de formule sera disponible une fois votre dossier validé.',
         close: 'Fermer',
+        pendingNext: "1er prélèvement à la validation de votre dossier",
+        awaitingPaymentNext: "Après votre premier paiement",
+        awaitingPaymentHint: "Le changement de formule sera disponible après votre premier paiement (rubrique « Moyen de paiement »).",
+        pendingSince: "Dossier en cours de validation",
         scan: {
+            // Ancienne grille (avant novembre 2026) : ce que l'application accorde réellement (quotas, réexpédition).
+            legacyFeatures: [
+                "Adresse de siège social & établissement",
+                "Réception et stockage de votre courrier",
+                "Notification email avec photo de l'enveloppe",
+                "Numérisation de vos plis sur demande (PDF, sous 24 h ouvrées)",
+                "Réexpédition de votre courrier sur demande",
+                "Retrait sur place sur rendez-vous (24 h à l’avance, 48 h pour un colis volumineux)",
+                "Accès sécurisé à votre espace client 24/7",
+                "Attestation de domiciliation sous 24 h",
+            ],
             title: "Forfait Confort",
             badge: "Recommandé",
             features: [
@@ -51,6 +66,17 @@ export default {
             ],
         },
         forward: {
+            // Ancienne grille (avant novembre 2026) : ce que l'application accorde réellement (quotas, réexpédition).
+            legacyFeatures: [
+                "Adresse de siège social & établissement",
+                "Réception et stockage de votre courrier",
+                "Notification email avec photo de l'enveloppe",
+                "Numérisation de vos plis sur demande (PDF, sous 24 h ouvrées)",
+                "Réexpédition physique de votre courrier et de vos colis sur demande",
+                "Retrait sur place sur rendez-vous (24 h à l’avance, 48 h pour un colis volumineux)",
+                "Accès sécurisé à votre espace client 24/7",
+                "Attestation de domiciliation sous 24 h",
+            ],
             title: "Forfait Premium",
             badge: "Tout inclus",
             features: [
@@ -66,6 +92,15 @@ export default {
             ],
         },
         essential: {
+            // Ancienne grille (avant novembre 2026) : ce que l'application accorde réellement (quotas, réexpédition).
+            legacyFeatures: [
+                "Adresse de siège social & établissement",
+                "Réception et stockage de votre courrier",
+                "Notification email avec photo de l'enveloppe",
+                "Retrait sur place sur rendez-vous (24 h à l’avance, 48 h pour un colis volumineux)",
+                "Accès sécurisé à votre espace client 24/7",
+                "Attestation de domiciliation sous 24 h",
+            ],
             title: "Forfait Essentiel",
             badge: "Économique",
             features: [
@@ -106,7 +141,7 @@ export default {
         currentBadge: 'Current plan',
         switchTo: 'Switch to this plan',
         switching: 'Updating...',
-        confirmSwitch: 'Confirm switching to the {plan} plan ({price} € excl. VAT)? The difference will be adjusted on Stripe now.',
+        confirmSwitch: 'Confirm switching to the {plan} plan ({price})? The difference will be adjusted on Stripe now.',
         confirmTitle: 'Change plan',
         confirmOk: 'Confirm change',
         confirmCancel: 'Cancel',
@@ -116,7 +151,22 @@ export default {
         switchError: 'Unable to change plan. Please try again or contact support.',
         pendingHint: 'Plan changes will be available once your file is validated.',
         close: 'Close',
+        pendingNext: "First payment when your file is approved",
+        awaitingPaymentNext: "After your first payment",
+        awaitingPaymentHint: "Plan changes will be available after your first payment (see “Payment method”).",
+        pendingSince: "File under review",
         scan: {
+            // Ancienne grille (avant novembre 2026) : ce que l'application accorde réellement (quotas, réexpédition).
+            legacyFeatures: [
+                "Registered office & establishment address",
+                "Mail reception and storage",
+                "Email notification with a photo of the envelope",
+                "Scanning of your mail on request (PDF, within 24 business hours)",
+                "Mail forwarding on request",
+                "On-site pickup by appointment (24h ahead, 48h for a bulky parcel)",
+                "Secure 24/7 client space",
+                "Certificate of registered office within 24 h",
+            ],
             title: "Confort plan",
             badge: "Recommended",
             features: [
@@ -131,6 +181,17 @@ export default {
             ],
         },
         forward: {
+            // Ancienne grille (avant novembre 2026) : ce que l'application accorde réellement (quotas, réexpédition).
+            legacyFeatures: [
+                "Registered office & establishment address",
+                "Mail reception and storage",
+                "Email notification with a photo of the envelope",
+                "Scanning of your mail on request (PDF, within 24 business hours)",
+                "Physical forwarding of your mail and parcels on request",
+                "On-site pickup by appointment (24h ahead, 48h for a bulky parcel)",
+                "Secure 24/7 client space",
+                "Certificate of registered office within 24 h",
+            ],
             title: "Premium plan",
             badge: "All inclusive",
             features: [
@@ -146,6 +207,15 @@ export default {
             ],
         },
         essential: {
+            // Ancienne grille (avant novembre 2026) : ce que l'application accorde réellement (quotas, réexpédition).
+            legacyFeatures: [
+                "Registered office & establishment address",
+                "Mail reception and storage",
+                "Email notification with a photo of the envelope",
+                "On-site pickup by appointment (24h ahead, 48h for a bulky parcel)",
+                "Secure 24/7 client space",
+                "Certificate of registered office within 24 h",
+            ],
             title: "Essentiel plan",
             badge: "Economy",
             features: [
@@ -186,7 +256,7 @@ export default {
         currentBadge: 'Текущий тариф',
         switchTo: 'Перейти на этот тариф',
         switching: 'Обновление...',
-        confirmSwitch: 'Подтвердить переход на тариф {plan} ({price} € без НДС)? Разница будет учтена в Stripe сразу.',
+        confirmSwitch: 'Подтвердить переход на тариф {plan} ({price})? Разница будет учтена в Stripe сразу.',
         confirmTitle: 'Сменить тариф',
         confirmOk: 'Подтвердить',
         confirmCancel: 'Отмена',
@@ -196,7 +266,22 @@ export default {
         switchError: 'Не удалось сменить тариф. Повторите попытку или свяжитесь с поддержкой.',
         pendingHint: 'Смена тарифа будет доступна после проверки досье.',
         close: 'Закрыть',
+        pendingNext: "Первый платёж — после проверки вашего досье",
+        awaitingPaymentNext: "После первого платежа",
+        awaitingPaymentHint: "Смена тарифа станет доступна после первого платежа (раздел «Способ оплаты»).",
+        pendingSince: "Досье на проверке",
         scan: {
+            // Ancienne grille (avant novembre 2026) : ce que l'application accorde réellement (quotas, réexpédition).
+            legacyFeatures: [
+                "Юридический адрес компании",
+                "Приём и хранение почты",
+                "Уведомление на email с фото конверта",
+                "Сканирование писем по запросу (PDF, в течение 24 рабочих часов)",
+                "Пересылка почты по запросу",
+                "Получение на месте по записи (за 24 ч, за 48 ч для крупной посылки)",
+                "Защищённый личный кабинет 24/7",
+                "Справка о домициляции в течение 24 ч",
+            ],
             title: "Тариф Confort",
             badge: "Рекомендуем",
             features: [
@@ -211,6 +296,17 @@ export default {
             ],
         },
         forward: {
+            // Ancienne grille (avant novembre 2026) : ce que l'application accorde réellement (quotas, réexpédition).
+            legacyFeatures: [
+                "Юридический адрес компании",
+                "Приём и хранение почты",
+                "Уведомление на email с фото конверта",
+                "Сканирование писем по запросу (PDF, в течение 24 рабочих часов)",
+                "Физическая пересылка писем и посылок по запросу",
+                "Получение на месте по записи (за 24 ч, за 48 ч для крупной посылки)",
+                "Защищённый личный кабинет 24/7",
+                "Справка о домициляции в течение 24 ч",
+            ],
             title: "Тариф Premium",
             badge: "Всё включено",
             features: [
@@ -226,6 +322,15 @@ export default {
             ],
         },
         essential: {
+            // Ancienne grille (avant novembre 2026) : ce que l'application accorde réellement (quotas, réexpédition).
+            legacyFeatures: [
+                "Юридический адрес компании",
+                "Приём и хранение почты",
+                "Уведомление на email с фото конверта",
+                "Получение на месте по записи (за 24 ч, за 48 ч для крупной посылки)",
+                "Защищённый личный кабинет 24/7",
+                "Справка о домициляции в течение 24 ч",
+            ],
             title: "Тариф Essentiel",
             badge: "Эконом",
             features: [

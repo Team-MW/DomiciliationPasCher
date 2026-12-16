@@ -128,13 +128,7 @@ export default {
     ],
 
     heroCard: {
-      title: 'Your business address',
-      subtitle: 'Certificate within 24 h',
-      badge: 'Active',
-      cities: ['Toulouse'],
-      priceLabel: 'From',
-      priceValue: '12.80',
-      priceUnit: '€ excl. VAT/month',
+      illustrationAlt: 'Office building of the business address centre in Toulouse',
       float1: {
         title: 'Sign-up time',
         value: 'Under 5 minutes',
@@ -352,7 +346,7 @@ export default {
       warningTitle: '⚠️ Required step',
       warningText:
         'To obtain your domiciliation certificate (required to register your company with the registry) and follow your mail, create your client area now.',
-      info: 'This takes less than a minute: it links your sign-up to your client account, where you will upload your documents.',
+      info: 'This takes less than a minute: it links your sign-up to your client account.',
       cta: 'Create my client area',
       pendingSubtitle: "Card saved, your file is being recorded",
       checkingTitle: "Checking your payment…",

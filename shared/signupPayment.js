@@ -46,6 +46,8 @@ export function cardSavedPatch(session, now = new Date()) {
     if (setupIntentId) patch.stripe_setup_intent_id = setupIntentId;
     if (session.metadata?.promo_code_id) patch.stripe_promotion_code_id = String(session.metadata.promo_code_id);
     if (session.metadata?.promo_code) patch.code_promo = String(session.metadata.promo_code).slice(0, 40);
+    // Remise en clair (« 1er mois : 0 € ») pour l'Annexe 1 du contrat : jamais le nom interne du code.
+    if (session.metadata?.promo_label) patch.code_promo_label = String(session.metadata.promo_label).slice(0, 80);
     // Une carte refusée à la validation puis remplacée : le marqueur d'échec disparaît.
     patch.card_declined_at = null;
     patch.card_declined_reason = null;

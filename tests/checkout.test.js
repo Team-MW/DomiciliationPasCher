@@ -387,6 +387,15 @@ describe('Codes promo (toutes les formules, mensuel et annuel)', () => {
         expect(opts.setup_intent_data.metadata.promo_code_id).toBe('promo_1');
     });
 
+    test('Stripe indisponible au moment de l’inscription (fiche client impossible à créer) : 503, aucune session sans fiche', async () => {
+        stripeMocks.list.mockRejectedValue(new Error('Stripe down'));
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const r = await call({ interval: 'month', metadata: { demande_id: 'req_ess' } });
+        expect(r.status).toHaveBeenCalledWith(503);
+        expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'STRIPE_UNAVAILABLE' }));
+        expect(stripeMocks.sessionsCreate).not.toHaveBeenCalled();
+    });
+
     test('inscription Essentiel mensuel sans code : session d’enregistrement de carte, sans code', async () => {
         await call({ interval: 'month', metadata: { demande_id: 'req_ess' } });
         const opts = stripeMocks.sessionsCreate.mock.calls[0][0];

@@ -3,27 +3,12 @@ import { parseExtraInfo, resolvePersonalAddress } from './contractLegalFields';
 import { appAlert } from '../components/AppDialog/dialogApi';
 import { DOMICILIATION_ADDRESS, COMPANY_SIRET } from '../../shared/company.js';
 import { domiciliationDistributionAddress } from '../../shared/procuration.js';
+import { cleanForPdf } from '../../shared/pdfText.js';
+export { cleanForPdf };
 
-/**
- * Nettoie une chaîne de caractères pour s'assurer qu'elle n'induit pas d'erreur d'encodage WinAnsi dans pdf-lib (comme les Emojis)
- */
-export const cleanForPdf = (str) => {
-    if (!str) return '';
-    return String(str)
-        .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '') // Supprime les paires de surrogates (emojis)
-        .replace(/[’‘]/g, "'") // Remplace les apostrophes typographiques par des apostrophes droites
-        .replace(/[“”]/g, '"') // Remplace les guillemets typographiques par des guillemets droits
-        .split('')
-        .filter(char => {
-            const code = char.charCodeAt(0);
-            return (code >= 32 && code <= 126) ||
-                (code >= 160 && code <= 255) ||
-                code === 8364 || // €
-                code === 338 ||  // Œ
-                code === 339;    // œ
-        })
-        .join('');
-};
+/** Dénomination légale du domiciliataire (identique au contrat) : l'attestation ne nomme plus « la société DOMICILIATION PAS CHER ». */
+const COMPANY_LEGAL_NAME = 'CASSIN LUDOVIC, SAS';
+const COMPANY_SIREN_SPACED = String(COMPANY_SIRET).slice(0, 9).replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3');
 
 /**
  * Extrait de manière sécurisée les informations supplémentaires du client
@@ -75,7 +60,14 @@ export const generateAttestationPdf = async (clientData) => {
         const clientName = cleanForPdf(extra.nom ? `${extra.prenom} ${extra.nom}` : (clientData.name || 'Le Dirigeant'));
         const companyName = cleanForPdf(String(clientData.company || extra.nomSociete || 'Société en cours de constitution'));
         const formeJuridique = cleanForPdf(extra.formeJuridique || 'EI / Société');
-        const sirenText = cleanForPdf(extra.siren ? `SIREN ${extra.siren}` : 'en cours de constitution au Greffe');
+        // Statut RÉEL de la société (audit du 10/12/2026) : SIREN s'il existe ; « en cours de constitution » seulement pour une
+        // création ; sinon immatriculation à communiquer (société existante dont le numéro n'a pas encore été fourni).
+        const sirenDigits = String(extra.siren || extra.siret || clientData.siren || clientData.siret || '').replace(/\D/g, '').slice(0, 9);
+        const isCreation = /creation|création/i.test(String(extra.typeProjet || ''));
+        const sirenText = cleanForPdf(sirenDigits.length === 9
+            ? `immatriculée, SIREN ${sirenDigits.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3')}`
+            : (isCreation ? 'société en cours de constitution' : 'société existante, numéro SIREN à communiquer'));
+        const representativeRole = cleanForPdf(extra.qualite ? `, ${extra.qualite}` : '');
         const clientAddress = cleanForPdf(resolvePersonalAddress(clientData, extra) || "Adresse personnelle non renseignée");
         const clientActivity = cleanForPdf(extra.activite || "Activités de services et de conseil");
 
@@ -117,7 +109,7 @@ export const generateAttestationPdf = async (clientData) => {
             doc.setFont("helvetica", "italic");
             doc.setFontSize(9);
             doc.setTextColor(71, 85, 105); // slate-600
-            doc.text("Délivrée conformément aux dispositions du Décret n° 85-1280 du 5 décembre 1985", 105, 61, { align: 'center' });
+            doc.text("Délivrée conformément aux articles L123-11-2 et suivants et R123-166-1 et suivants du Code de commerce", 105, 61, { align: 'center' });
 
             // -- CORPS DE L'ATTESTATION --
             doc.setFont("helvetica", "normal");
@@ -127,7 +119,7 @@ export const generateAttestationPdf = async (clientData) => {
             let currentY = 75;
 
             // Paragraphe d'introduction
-            const textIntro = "Nous soussignés, la société DOMICILIATION PAS CHER, titulaire de l'Agrément Préfectoral de Domiciliation Commerciale n° AG/DOM/2026/06 délivré par la Préfecture de la Haute-Garonne, certifions par la présente accorder la domiciliation juridique et administrative à :";
+            const textIntro = `Nous soussignés, ${COMPANY_LEGAL_NAME}, exerçant sous le nom commercial Domiciliation Pas Cher, immatriculée au RCS de Toulouse sous le numéro ${COMPANY_SIREN_SPACED}, titulaire de l'Agrément Préfectoral de Domiciliation Commerciale n° AG/DOM/2026/06 délivré par la Préfecture de la Haute-Garonne, représentée par Ludovic CASSIN, Président, certifions par la présente accorder la domiciliation juridique et administrative à :`;
             const splitIntro = doc.splitTextToSize(textIntro, 175);
             doc.text(splitIntro, 15, currentY);
             currentY += splitIntro.length * 5.5 + 8;
@@ -147,9 +139,9 @@ export const generateAttestationPdf = async (clientData) => {
             doc.setTextColor(71, 85, 105);
             doc.text(`Forme juridique : ${formeJuridique}`, 22, currentY + 16);
             doc.text(`Statut d'immatriculation : ${sirenText}`, 22, currentY + 22);
-            doc.text(`Représentant légal : M./Mme ${clientName}`, 22, currentY + 28);
+            doc.text(`Représentant légal : ${clientName}${representativeRole}`, 22, currentY + 28);
 
-            const splitAddressPerso = doc.splitTextToSize(`Adresse personnelle du gérant : ${clientAddress}`, 165);
+            const splitAddressPerso = doc.splitTextToSize(`Adresse personnelle du représentant légal : ${clientAddress}`, 165);
             doc.text(splitAddressPerso, 22, currentY + 34);
 
             currentY += 58;
@@ -171,22 +163,22 @@ export const generateAttestationPdf = async (clientData) => {
             doc.text(`${DOMICILIATION_ADDRESS.street}, ${DOMICILIATION_ADDRESS.building}`.toUpperCase(), 105, currentY + 8, { align: 'center' });
             doc.text("31100 TOULOUSE, FRANCE", 105, currentY + 14, { align: 'center' });
 
-            currentY += 30;
+            currentY += 27;
 
             // Paragraphe de conclusion
             doc.setFont("helvetica", "normal");
             doc.setFontSize(11);
             doc.setTextColor(30, 41, 59);
 
-            const textConcl = `Cette domiciliation est accordée pour l'exercice de son activité de « ${clientActivity} », dans le cadre du contrat de domiciliation commerciale conclu le ${dateSignature} pour une durée indéterminée.`;
+            const textConcl = `Cette domiciliation est accordée pour l'exercice de son activité de « ${clientActivity} », dans le cadre du contrat de domiciliation commerciale conclu le ${dateSignature} pour une durée initiale de trois (3) mois, renouvelable par tacite reconduction.`;
             const splitConcl = doc.splitTextToSize(textConcl, 175);
             doc.text(splitConcl, 15, currentY);
-            currentY += splitConcl.length * 5.5 + 12;
+            currentY += splitConcl.length * 5.5 + 8;
 
             // Date de délivrance
             doc.setFont("helvetica", "normal");
             doc.text(`Fait à Toulouse, le ${dateDuJour}`, 15, currentY);
-            currentY += 15;
+            currentY += 11;
 
             // -- SIGNATURES et TAMPON --
             // Cadre signature
@@ -195,25 +187,27 @@ export const generateAttestationPdf = async (clientData) => {
             doc.text("Pour le Domiciliataire", 130, currentY);
             doc.setFont("helvetica", "normal");
             doc.setFontSize(9);
-            doc.text("La Direction de Domiciliation Pas Cher", 130, currentY + 5);
+            doc.text("Ludovic CASSIN, Président", 130, currentY + 5);
 
-            // Simulation d'un sceau/tampon officiel de l'entreprise
+            // Signature du Domiciliataire : nom du représentant, qualité, société (plus de simple tampon anonyme)
+            doc.setFont("times", "italic");
+            doc.setFontSize(20);
+            doc.setTextColor(15, 23, 90);
+            doc.text("Ludovic Cassin", 132, currentY + 15);
             doc.setDrawColor(37, 99, 235); // blue-600
-            doc.setTextColor(37, 99, 235);
-            doc.setLineWidth(0.8);
-            doc.rect(130, currentY + 12, 50, 25);
-            doc.setFont("helvetica", "bold");
-            doc.setFontSize(8);
-            doc.text("DOMICILIATION PAS CHER", 155, currentY + 18, { align: 'center' });
+            doc.setLineWidth(0.4);
+            doc.line(130, currentY + 18, 190, currentY + 18);
             doc.setFont("helvetica", "normal");
-            doc.text("AGRÉÉ PRÉFECTURE", 155, currentY + 23, { align: 'center' });
-            doc.text("31100 TOULOUSE", 155, currentY + 28, { align: 'center' });
+            doc.setFontSize(8);
+            doc.setTextColor(71, 85, 105);
+            doc.text(`${COMPANY_LEGAL_NAME} (Domiciliation Pas Cher)`, 130, currentY + 22.5);
+            doc.text("Agrément préfectoral AG/DOM/2026/06", 130, currentY + 26.5);
 
             // Pied de page
             doc.setFont("helvetica", "normal");
             doc.setFontSize(8);
             doc.setTextColor(148, 163, 184); // slate-400
-            doc.text("DOMICILIATION PAS CHER - SIREN 101 512 531 - RCS Toulouse - Agrément Préfectoral AG/DOM/2026/06", 105, 280, { align: 'center' });
+            doc.text(`${COMPANY_LEGAL_NAME} (Domiciliation Pas Cher) - SIREN ${COMPANY_SIREN_SPACED} - RCS Toulouse - Agrément Préfectoral AG/DOM/2026/06`, 105, 280, { align: 'center' });
             doc.text("Document officiel généré automatiquement. Pour faire valoir ce que de droit.", 105, 284, { align: 'center' });
 
             doc.save(`Attestation_Domiciliation_${companyName.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`);

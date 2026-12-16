@@ -1,4 +1,4 @@
-import { cleanForPdf } from './pdfGenerator';
+import { cleanForPdf } from '../../shared/pdfText.js';
 import { resolvePersonalAddress } from './contractLegalFields';
 import { buildCurrentContractContent } from './contractBuilderCurrent';
 import { isLegacySignedContract } from '../../shared/contract.js';

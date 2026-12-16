@@ -6,6 +6,7 @@ import { useTranslation, useCurrentLang } from '../../i18n/LanguageContext';
 import { PLAN_CATALOG, annualHt } from '../../data/plans';
 import usePageMeta from '../../components/Seo/usePageMeta';
 import { pushPurchaseEvent } from '../../utils/purchaseEvent';
+import HeroBuilding from './HeroBuilding';
 import './Home.css';
 
 
@@ -411,33 +412,24 @@ export default function Home() {
                                     </div>
                                 ))}
                             </div>
+
+                            {/* Social proof */}
+                            <div className="hero-social-proof">
+                                <div className="hsp-avatars">
+                                    {['M', 'T', 'S', 'A'].map((l, i) => (
+                                        <div key={i} className="hsp-avatar" style={{ background: ['#1A56DB', '#0EA5E9', '#10B981', '#F59E0B'][i] }}>{l}</div>
+                                    ))}
+                                </div>
+                                <div className="hsp-text">
+                                    <span className="hsp-count">{tr.home.heroCard.socialProof}</span> {tr.home.heroCard.socialProofText}
+                                </div>
+                            </div>
                         </div>
 
                         {/* Right — Visual */}
-                        <div className="hero-visual animate-in" style={{ animationDelay: '0.15s' }}>
-
-                            {/* Main card */}
-                            <div className="hero-card-main">
-                                <div className="hcm-header">
-                                    <div className="hcm-avatar">🏢</div>
-                                    <div>
-                                        <div className="hcm-title">{tr.home.heroCard.title}</div>
-                                        <div className="hcm-sub">{tr.home.heroCard.subtitle}</div>
-                                    </div>
-                                    <span className="hcm-badge">{tr.home.heroCard.badge}</span>
-                                </div>
-                                <div className="hcm-divider" />
-                                <div className="hcm-cities">
-                                    {tr.home.heroCard.cities.map(c => (
-                                        <span key={c} className="hcm-city-pill">{c}</span>
-                                    ))}
-                                </div>
-                                <div className="hcm-divider" />
-                                <div className="hcm-price-row">
-                                    <span className="hcm-price-label">{tr.home.heroCard.priceLabel}</span>
-                                    <span className="hcm-price-val">{tr.home.heroCard.priceValue} <small>{tr.home.heroCard.priceUnit}</small></span>
-                                </div>
-                            </div>
+                        {/* L'immeuble occupe toute la hauteur de la section (panneau positionné sur .hero) */}
+                        <div className="hero-visual">
+                            <HeroBuilding card={tr.home.heroCard}>
 
                             {/* Floating badges */}
                             <div className="hero-float hero-float-1">
@@ -456,17 +448,7 @@ export default function Home() {
                                 </div>
                             </div>
 
-                            {/* Social proof */}
-                            <div className="hero-social-proof">
-                                <div className="hsp-avatars">
-                                    {['M', 'T', 'S', 'A'].map((l, i) => (
-                                        <div key={i} className="hsp-avatar" style={{ background: ['#1A56DB', '#0EA5E9', '#10B981', '#F59E0B'][i] }}>{l}</div>
-                                    ))}
-                                </div>
-                                <div className="hsp-text">
-                                    <span className="hsp-count">{tr.home.heroCard.socialProof}</span> {tr.home.heroCard.socialProofText}
-                                </div>
-                            </div>
+                            </HeroBuilding>
                         </div>
                     </div>
                 </div>
@@ -605,7 +587,7 @@ export default function Home() {
                                         ))}
                                     </ul>
                                     {plan.cta && (
-                                        <Link to={`/souscription?plan=${HOME_PLAN_IDS[planIndex] || 'essentiel'}`} className="psc-btn-featured">{plan.cta}</Link>
+                                        <Link to={`/souscription?plan=${HOME_PLAN_IDS[planIndex] || 'essentiel'}&frequence=annuel`} className="psc-btn-featured">{plan.cta}</Link>
                                     )}
                                 </div>
                             ))}

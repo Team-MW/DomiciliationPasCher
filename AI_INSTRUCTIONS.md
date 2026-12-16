@@ -122,6 +122,62 @@ Navigateur ── fetch /api/* (jeton Clerk ajouté par src/utils/apiAuth.js)
   l'espace) ; après un saut de page, réappliquer police/couleur (l'en-tête les modifie).
 - Vérifier un changement de contrat en **générant le PDF** et en le relisant (voir section 9).
 
+### Signature Firma (déc. 2026)
+
+- **Interrupteur** : Firma n'est actif que si le serveur a `FIRMA_API_KEY` (`getFirmaConfig().available`, `api/_firma.js`).
+  Sans clé : tout reste comme avant (`SignatureModal` dans le navigateur). Le navigateur lit l'état par
+  `GET /api/firma-signature?clientId=` (jamais la clé). Clé de test en Production → Firma désactivé (`TEST_KEY_IN_PRODUCTION`).
+- **Contrats déjà signés (ancien système)** : intouchés (`#local-signature`, `data:`, liens). Firma ne sert qu'aux contrats
+  pas encore signés. Un contrat Firma = `contract_signature_provider: 'firma'` + `contractSignedUrl: '#firma-contract'`.
+- **PDF généré par le SERVEUR** (le client ne peut pas le modifier) : `api/_contract-pdf.js` → `buildCurrentContractContent(…,
+  { firma: true })` (jsPDF sous Node, logo inline `api/_contract-logo.js` généré par `scripts/generate-contract-logo.mjs`).
+  Même texte que le contrat non signé, avec des repères invisibles (blancs, 2 pt) `{{FIRMA_SIG_CLIENT}}` (signature, 2 ou 3 fois)
+  et `{{FIRMA_INIT_CLIENT}}` (paraphe, chaque page) ; « Paraphe Domiciliataire » retiré ; sceau placé par coordonnées (champ
+  `stamp`). « Fait à Toulouse, le … » : en mode Firma, JAMAIS la date de validation (`since`) — le PDF est figé à la création de la
+  demande et le client signe jusqu'à 30 jours plus tard — mais un repère `{{FIRMA_DATE_CLIENT}}` → champ `date` rempli par Firma le
+  jour de la signature (`date_signing_default`, `read_only`, `required: false`, `format_rules.dateFormat: 'dd/MM/yyyy'`,
+  `font_size: 10`). Sans `{ firma: true }`, le PDF est identique à l'octet près (`tests/firmaBuilderParity.test.js`).
+- **Demande** : client en ordre 1 + sceau d'organisation par défaut de l'espace « CASSIN LUDOVIC » en ordre 2 (sans `seal_id`),
+  aucun email Firma (`send_*_email: false`), pas d'OTP, jamais de copie (CC), 720 h. Une seule demande active par client :
+  réutilisée tant que les données du contrat n'ont pas changé (`firma_data_hash`), sinon annulée et recréée. Clé live sans sceau
+  par défaut → 503 `SEAL_MISSING`, aucun appel d'écriture ; clé test sans sceau → client seul + avertissement.
+- **Clés `firma_*` et `contract_signature_provider`** : écrites seulement par le serveur (`SERVER_ONLY_EXTRA`). L'identifiant du
+  signataire donne accès à la page de signature : table `firma_signers` (JAMAIS `extra_info`, que l'admin, les listes et les exports
+  reçoivent), jamais journalisé, renvoyé seulement au titulaire du dossier ; `stripServerSecrets` (`api/_client-extra.js`) retire
+  l'ancien `firma_signer_id` des fiches renvoyées par `getClients`/`getClientById`/`getClientByEmail`. `firma_mode` (test/live) :
+  Firma ne dit pas si une demande est de test, une demande de l'autre mode est ignorée.
+- **Clé de test + base de production partagée** (dev local, Preview) : une signature de test (`isFirmaTestSignature`) n'est honorée
+  que par un serveur en clé test ; un serveur live ou sans Firma la retire (`voidForeignTestSignature` : clés du contrat retirées,
+  ligne `documents` supprimée, `firma_status: 'voided'`, trace `firma_test_signature`). Un serveur en clé test refuse (409
+  `OTHER_MODE_REQUEST`) de toucher une demande live encore utile. Plafond : 3 demandes créées par 24 h depuis l'espace client
+  (`firma_creations`, 429 `TOO_MANY_REQUESTS`) ; l'admin n'est pas plafonné. Finalisation par le navigateur : Firma n'est interrogé
+  que pour une demande `sent`/`completed`, une interrogation à la fois par dossier (verrou `poll:<id>`, puis 3 s de pause).
+  Sceaux illisibles (Firma lent, 429) = `FIRMA_DOWN`, jamais `SEAL_MISSING` ; l'état (GET) lit les sceaux en 3 s sans nouvel essai.
+- **Finalisation idempotente** (`finalizeFirmaSignature`, `api/_firma-flow.js`), appelée par le navigateur après `signing.completed`
+  (attente ≤ 20 s), par le webhook `api/firma-webhook.js` (HMAC sur le corps BRUT, `X-Firma-Signature-Old` accepté, 5 min de
+  tolérance, livraisons dédoublonnées dans `firma_webhook_events`) et par le cron horaire (`processFirmaCatchUp` : Firma ne
+  réessaie que 3 fois ; passe EN DERNIER dans le cron, heure limite 50 s après le début, appels de 8 s sans nouvel essai, arrêt au
+  premier signe de panne, liste des demandes terminées lue d'abord, brouillons jamais interrogés, rotation par `firma_checked_at`).
+  Verrou `firma_locks` ; PDF scellé (contrat + certificat + audit) en base dans `firma_files` (base64 en
+  parts de 1 Mo), JAMAIS sur Cloudinary, jamais dans `extra_info` ni dans une liste. Le contrat n'est marqué signé qu'après
+  stockage vérifié (sha256) ; puis une ligne `documents` et l'email `post_signature` avec le PDF joint (une fois :
+  `firma_email_sent_at` ; le cron réessaie 5 fois).
+- **Téléchargement** : `GET /api/firma-signature?clientId=&download=1` (titulaire ou admin) → notre copie (`application/pdf`),
+  sinon lien Firma temporaire. Côté écrans : `downloadFirmaSignedContract` (`src/utils/firmaApi.js`), jamais
+  `generateSignedContratBlob` ni `openStoredDocument` pour `#firma-contract`.
+- **Garde-fou** : Firma actif → `api/update-client-extra.js` et `api/log-signature.js` (aucune preuve orpheline) refusent (409
+  `FIRMA_REQUIRED`) une signature de contrat envoyée par le navigateur d'un client ; `Docs.jsx` relit alors l'état et ouvre la
+  fenêtre Firma. État Firma illisible côté navigateur (réseau, délai, 5xx : `error` présent) ≠ Firma non configuré (200
+  `available: false` sans `error`) : jamais l'ancienne signature dans ce cas, mais « momentanément indisponible » + « Réessayer ».
+  Procuration inchangée (signée sur le site, déposée à La Poste).
+- **Admin** : `FirmaAdminPanel.jsx` dans le cadre « statut signature » de la fiche : état, « Relancer une nouvelle demande »
+  (annule + recrée, 1 crédit), « Relancer l’archivage », « Télécharger le contrat scellé (PDF) ». Pas de file « à contresigner ».
+- Coût : 1 crédit (0,049 € HT) par demande envoyée, jamais remboursé. Clés, sceau, webhook, mise en production et dépannage :
+  `FIRMA_CLES_ET_MISE_EN_PRODUCTION.md`.
+- **Essai réel** (manuel, hors `verify`) : `node scripts/firma-e2e.mjs`. Clé test uniquement ; `api/_db.js` et `nodemailer` remplacés
+  par une base SQLite en mémoire et une boîte d'envoi simulée (crochet `module.register`, vérifié avant tout appel). Vrais
+  gestionnaires + vrai Firma + Chrome sans interface qui signe ; captures et PDF scellé dans `../captures-ecran/`.
+
 ---
 
 ## 6. Front, design et UX
@@ -172,7 +228,7 @@ Navigateur ── fetch /api/* (jeton Clerk ajouté par src/utils/apiAuth.js)
 - Gros modules (pdfjs, jspdf, xlsx…) : `await import()` au moment de l'action, jamais d'import statique.
 - Langues : `fr` dans le bundle, `en` / `ru` via `loadLanguage()` ; `main.jsx` précharge la langue
   initiale avant le rendu. Un test qui affiche en/ru doit faire `await loadLanguage('en')` avant.
-- Images : logo = SVG (`DomiciliationPasCher-Logo-11.svg`). Le PNG 8434 px ne sert qu'aux PDF.
+- Images : logo = SVG (`DomiciliationPasCher-Logo-11.svg`). Le PNG (1600 px, réduit le 16/12/2026 : à 8434 px il s’affichait pâle dans Chrome et pesait 300 Ko par contrat) ne sert qu’aux PDF. Visuel de l’accueil : `src/pages/Home/HeroBuilding.jsx` (SVG pleine hauteur de la section, classes `hero-bld-`).
 - Polling : jamais quand l'onglet est caché (`document.hidden`).
 
 ## 7. Emails
@@ -219,6 +275,12 @@ Navigateur ── fetch /api/* (jeton Clerk ajouté par src/utils/apiAuth.js)
 | `CRON_SECRET` | serveur | Cron des rappels / impayés |
 | `VITE_ADMIN_EMAILS` | public + serveur | Liste des admins |
 | `PUBLIC_SITE_URL` | serveur | Liens des emails envoyés sans requête (cron) |
+| `FIRMA_API_KEY` | serveur | Signature Firma du contrat. **Local = clé test** de l'espace « CASSIN LUDOVIC » ; Vercel Production = clé **live** de cet espace, Preview/Development = clé test. Absente → signature dans le navigateur comme avant |
+| `FIRMA_WEBHOOK_SECRET` | serveur (Production) | Vérification des webhooks `/api/firma-webhook` (écrit dans `.env.local` par `scripts/firma-setup-webhook.mjs`) |
+| `FIRMA_WORKSPACE_ID` | serveur (non secret) | Espace Firma « CASSIN LUDOVIC » (contrôle du sceau, script du webhook) |
+
+`.env.local` seulement : `FIRMA_API_KEY_LIVE` (jamais lue par le code ni les scripts : c'est la valeur à copier dans Vercel)
+et `FIRMA_ADMIN_API_KEY_TEST` (scripts de configuration uniquement). Procédure : `FIRMA_CLES_ET_MISE_EN_PRODUCTION.md`.
 
 `.env.local` : local uniquement, ignoré par git, **jamais lu par les tests** (`envDir` isolé dans
 `vitest.config.js` + `api/_env.js`). Une variable ajoutée dans Vercel ne s'applique qu'au **redéploiement**.
@@ -300,6 +362,8 @@ réservation de salle (en ligne vs email). Les CGV en ligne (`/cgv`) décrivent 
 | Adresse du siège, agrément | `shared/company.js` |
 | Version du contrat | `shared/contract.js` |
 | Contrat PDF | `src/utils/contractBuilderCurrent.js` (actuel), `contractBuilder.js` (entrée + ancien) |
+| Signature Firma (serveur) | `api/_firma.js` (API), `api/_firma-flow.js` (démarrage, finalisation), `api/_firma-store.js` (PDF scellé, verrous), `api/_firma-catchup.js` (cron), `api/firma-signature.js`, `api/firma-webhook.js`, `api/_contract-pdf.js` |
+| Signature Firma (commun, écrans) | `shared/firmaContract.js`, `src/utils/firmaApi.js`, `EspaceClient/components/FirmaSigningModal.jsx`, `Admin/components/FirmaAdminPanel.jsx` |
 | Grâce impayés | `shared/paymentGrace.js`, `api/_payment-dunning.js`, `api/cron/reminders.js` |
 | Emails | `api/_email-core.js`, `api/_email-kit.js`, `api/_email-templates.js`, `api/_smtp.js` |
 | extra_info, adresses | `src/utils/contractLegalFields.js` |
@@ -413,6 +477,34 @@ Une ligne par piège découvert : date, ce qui s'est passé, la règle qui en d�
   - Cibles tactiles mobiles ≥ 40 px (`hamburger`, boutons de pied de page, « Voir le détail »). Texte secondaire : contraste ≥ 4,5:1 (#64748B sur blanc au minimum).
   - Une page = un `h1` (le tunnel `/souscription` et « Accès réservé » n'en avaient pas).
   - Script de balayage réutilisable : débordement horizontal, erreurs JS, images cassées, boutons < 32 px, liens internes, numéros et emails affichés.
+- **2026-12-16 — Signature Firma du contrat (section 5)** :
+  - Firma ignore EN SILENCE les clés inconnues (une faute dans `settings` = réglage par défaut, par ex. emails Firma envoyés).
+    → Simulateur strict `tests/helpers/firmaMock.js` (refuse toute clé hors schéma) + contrôle des réglages renvoyés avant l'envoi.
+  - `GET /download` répond 200 AVANT la fin (PDF partiel). → Archiver seulement si `status: 'finished'` et `is_partial: false`.
+  - Un sceau ne se place pas par repère : champ `stamp` par coordonnées, sur la page du bloc « Pour le Domiciliataire ».
+  - Repères = jetons uniques et invisibles, placés sous le nom : le décalage de 3 % de la démo posait la signature sur la ligne du nom.
+  - Imports sans extension : acceptés par Vitest, cassés sous Node ESM (Vercel). → Tests qui importent les modules `api/` avec un vrai `node`.
+  - `src/utils/pdfGenerator.js` (verrouillé) réexporte `cleanForPdf` depuis `shared/pdfText.js` : le propriétaire doit approuver
+    le fichier (`node scripts/check-protected-files.mjs --approve src/utils/pdfGenerator.js`) ; d'ici là `tests/protectedFiles.test.js` échoue.
+  - `tests/emailHistory.test.jsx` lit tout littéral `type: '<mot>'` de `api/` comme un type d'email. → Types de champs Firma
+    (`signature`, `initial`, `stamp`) en constantes dans `api/_firma.js`.
+  - Ne pas écrire d'attente sur l'état d'un service réel sans le relire : le sceau a été créé pendant l'intégration, l'essai réel
+    l'a révélé. `scripts/firma-e2e.mjs` lit l'état du sceau et vérifie l'un ou l'autre cas.
+- **2026-12-16 — Relecture de l'intégration Firma (11 constats)** :
+  - Le poste de développement et Preview utilisent la base de PRODUCTION avec une clé de TEST : une signature de test marquait le
+    dossier « signé » pour la Production (D5 bloquait ensuite toute vraie signature) et un serveur de test pouvait écraser une
+    demande live. → Signature de test retirée par tout serveur non-test ; serveur de test interdit de toucher une demande live.
+  - `firma_signer_id` dans `extra_info` partait vers l'admin (`getClients`, `getClientById`) : n'importe quelle session admin
+    pouvait signer à la place du client. → Table `firma_signers` ; un secret ne va jamais dans `extra_info`.
+  - « Fait à Toulouse, le » portait `since` (date de validation) alors que le PDF est figé et signé plus tard : contrat antidaté.
+    → Champ `date` Firma. Un champ `date` obligatoire ET `read_only` fait refuser l'envoi (400 « missing required information ») :
+    `required: false`. `format_rules` n'est pas dans l'OpenAPI des repères mais Firma l'enregistre (sinon AAAA-MM-JJ).
+  - Le rattrapage Firma tournait EN PREMIER dans le cron (60 s) avec des GET de 15 s + 1 s + 15 s : une panne de Firma tuait les
+    relances, impayés et contrôle de santé. → En dernier, heure limite, appels courts sans nouvel essai, coupe-circuit.
+  - Brouillons et demandes jamais signées prenaient les 8 places du cron : une signature dont le webhook s'était perdu n'était jamais
+    archivée. → `GET /signing-requests?status=finished&sort_by=finished_on&sort_order=desc` (vérifié) + rotation `firma_checked_at`.
+  - État Firma illisible dans le navigateur = ancienne signature proposée, que le serveur refusait ensuite (409) avec une preuve
+    orpheline. → Distinguer « illisible » de « non configuré ».
 
 ### Tests de parcours sur base SQL réelle (2026-11-08)
 - `tests/e2e/parcours.test.js` + `cas-limites.test.js` (60 tests) font tourner les VRAIS gestionnaires `api/*` sur une base SQL en mémoire (`tests/helpers/sqlJsConn.js`, sql.js) avec nodemailer, Stripe et Clerk simulés : inscription → paiement → validation admin → connexion → documents → messages → emails → cron, plus pannes SMTP, webhook seul, ancien client, lien de paiement admin, réservation de salle et matrice anti-fuite entre clients.
@@ -491,6 +583,33 @@ Une ligne par piège découvert : date, ce qui s'est passé, la règle qui en d�
   recopier les deux fichiers ET réaligner `/cgv` (CGV.jsx) et `contractBuilderCurrent.js` sur le texte.
   Liens : pied de page (« CGV en PDF »), page /cgv, espace client (onglet Documents + bas du menu).
   Accueil : « dès 12,80 € HT/mois » toujours accompagné de « en paiement annuel ».
+- **16/12 (chasse aux bugs, 63 constats)** : règles à respecter désormais :
+  - **Contrat signé = données figées** : à la 1re signature, `api/update-client-extra.js` pose `extra_info.contract_snapshot`
+    (`buildContractSnapshot`, `shared/contract.js`, clé serveur seule). `buildCurrentContractContent` l'applique (`applyContractSnapshot`)
+    pour tout contrat signé et imprime la date `contractSignedAt` (Paris), jamais la date du jour. Tout NOUVEAU champ lu par le
+    contrat doit être ajouté à `CONTRACT_SNAPSHOT_EXTRA_KEYS` / `CONTRACT_SNAPSHOT_CLIENT_KEYS`.
+  - Texte révisé uniquement (`usesContractRevision`) : ville du greffe seulement si `villeRcs`/`greffe` connus ; sans SIREN :
+    création = « en cours d'immatriculation », sinon « déjà immatriculée (numéro SIREN à communiquer) » ; Annexe 1 annuel + code promo
+    = « Remise annuelle de 20 % + … ». Contrats signés avant la révision : anciens libellés conservés.
+  - Tunnel : « Je crée ma société » (`typeProjet: 'creation'`, pas de SIREN) ; SIREN obligatoire sinon (sauf Association) ;
+    qualité préchoisie par `QUALITE_PAR_FORME` tant que `qualiteManuelle` n'est pas posé ; nationalité « Autre (UE) »/« Hors UE »
+    → champ `nationalitePrecise`, la valeur enregistrée dans `nationalite` est la nationalité précise.
+  - `change-plan` : `payment_behavior: 'error_if_incomplete'` sur une montée en gamme ; refus bancaire → 402, rien ne change.
+  - Vérification email : l'envoi AUTOMATIQUE passe `{ onlyIfNone: true }` (réutilise un code encore valable) ; « Renvoyer » crée un code.
+  - Erreurs métier pour l'admin : `Object.assign(new Error(msg), { expose: true })` → 409 lisible ; côté admin `approvalAlert`,
+    `approvalFailureAlert`, `refusalFailureText` (`demandeMessages.js`).
+  - Nouveau type d'email `admin_card_replaced` (catalogue `shared/emailTypes.js` obligatoire pour tout nouveau type).
+  - `cleanForPdf` translittère les lettres hors Latin-1 (ł, ș, cyrillique) au lieu de les effacer.
+- **15/12 (audit du 10/12, points 1.3, 1.4, 1.6)** : contrat (`contractBuilderCurrent.js`, non verrouillé) : remise du code promo
+  en clair (`promoInClear`, libellé gardé dans `code_promo_label` depuis le tunnel, jamais le nom du code), ligne repliée dans son
+  cadre, signature du Domiciliataire (`drawProviderSignature`), signature client 85 × 27 mm + preuve sous CHAQUE signature
+  (`drawClientSignature`). RÉVISION `CONTRACT_REVISION = '2026-12'` (shared/contract.js, posée à la signature) : article 4.2 sans
+  SEPA + Annexe 2 « Attestation sur l'honneur » (réponses R123-168) ; un contrat signé avant garde son texte (`usesContractRevision`).
+  Attestation (pdfGenerator.js, contenu) : « CASSIN LUDOVIC, SAS, exerçant sous le nom commercial… », articles L123-11-2 / R123-166-1,
+  durée initiale de 3 mois, statut réel + SIREN, « représentant légal », signature de Ludovic CASSIN. Fenêtre de signature du contrat :
+  `onRead` / `acceptLabel` (case obligatoire, `contractAcceptedAt` posé par le serveur). Tunnel : `.sous-step .courrier-options`
+  (la page Services définit la même classe en grille à 2 colonnes). Rappel : cleanForPdf supprime « — » et « · ». Tests
+  `audit13ContratAttestation`.
 - **14/12 (audit du 10/12, priorité 2 — carte d'abord, prélèvement à la validation)** : suivi global dans
   `AUDIT_2026-12-10_SUIVI.md`. Le tunnel crée une session Checkout `mode: 'setup'` (`signupSetupSessionParams` : 0 €
   aujourd'hui, montant annoncé dans `custom_text`, pas de line_items ni de codes promo Stripe ; le code du tunnel est
@@ -504,7 +623,13 @@ Une ligne par piège découvert : date, ce qui s'est passé, la règle qui en d�
   `justificatif` dans `computeMissingDocuments`, relances `processSignupDocuments` (J+1/3/7/14), alertes du contrôle
   quotidien (`demande_to_validate`, `demande_card_declined`). Les anciennes sessions payées (mode subscription) restent
   traitées comme avant. NE PAS remettre de période d'essai Stripe : la page afficherait « X jours gratuits ».
-  Tests : `signupCardFirst` (28), `checkout`, `audit/payments`.
+  Tests : `signupCardFirst`, `signupCardFirstApi`, `auditReview20261215`, `checkout`, `audit/payments`.
+  Revue du 15/12 : pas d'abonnement « incomplet » (3-D Secure = refus, le client ré-enregistre sa carte) ; clé d'idempotence
+  `signup-sub-<demande>-<carte>-<nb de refus>` ; abonnement actif créé APRÈS `card_saved_at` = repris (jamais doublé) ;
+  `SignupPromoInvalid` → `traiterDemande(id, { withoutPromo: true })` ; les erreurs de validation portent `expose: true`
+  (api/data.js les renvoie en 409 lisible) ; checkout refuse (503) sans fiche Stripe et exige le titulaire connecté pour
+  remplacer une carte ; `SERVER_ONLY_EXTRA` (api/_client-extra.js) bloque `card_*`, `doc_reminders_sent`, `first_payment`,
+  `procurationDepositedAt` côté client. Procuration : relances et « à faire » seulement si `procurationData.flow` (nouveau parcours).
 - **13/12 (audit du 10/12, point 1.5 — procuration postale)** : la signature sur le site ne suffit pas, La Poste exige
   le dépôt au guichet avec la pièce originale. Nouveau statut `extra_info.procurationDepositedAt` (date posée par le
   serveur dans update-client-extra, client ou admin ; 409 si pas signée). Règles dans `shared/procuration.js`

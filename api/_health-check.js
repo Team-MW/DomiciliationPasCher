@@ -13,7 +13,7 @@
  * au plus une fois tous les 3 jours. Le reste est seulement signalé.
  */
 import { createClerkClient } from '@clerk/backend';
-import { createLoginTicket, loginLinkUrl, ACTIVATION_LINK_TTL_SECONDS } from './_login-link.js';
+import { createLoginTicket, loginLinkUrl, ACTIVATION_LINK_TTL_SECONDS, ticketAllowed } from './_login-link.js';
 import { fetchStripeBilling } from './_stripe-billing.js';
 import { reconcilePendingPayment } from './_payment-reconcile.js';
 import { deliverEmail } from './_email-core.js';
@@ -82,6 +82,7 @@ export async function collectHealthIssues({ conn, stripe, clerk, now = Date.now(
                     clientId: client.id,
                     table: client.table || 'clients',
                     clerkUserId: user.id,
+                    ticketAllowed: ticketAllowed(user, primary.emailAddress),
                     client: client.name,
                     email: primary.emailAddress,
                     detail: 'Adresse email du compte NON vérifiée : le client est bloqué à la connexion. Fiche client → « Trouver le compte de connexion » → « Marquer comme vérifiée » (après avoir confirmé que c’est bien lui).',
@@ -312,12 +313,15 @@ export async function sendActivationLinks({ conn, transporter, from, baseUrl, is
             // Lien qui CONNECTE directement (jeton Clerk 7 jours) : plus besoin du mot de passe. Sinon, lien d'activation simple.
             let loginUrl = null;
             try {
-                const ticket = await createLoginTicket(clerk, issue.clerkUserId, ACTIVATION_LINK_TTL_SECONDS);
+                // Jeton seulement si le compte ne peut être qu'au titulaire de l'adresse (voir ticketAllowed).
+                const ticket = issue.ticketAllowed ? await createLoginTicket(clerk, issue.clerkUserId, ACTIVATION_LINK_TTL_SECONDS) : null;
                 if (ticket) loginUrl = loginLinkUrl(baseUrl, issue.email, ticket);
             } catch (err) {
                 console.error('[health] jeton de connexion non créé:', err?.message || err);
             }
-            const mail = buildAccessActivationEmail({ nom: row.name, email: issue.email, baseUrl, loginUrl });
+            // clientName d'une demande = « Prénom Nom - 📞 06… » : le téléphone ne doit pas apparaître dans « Bonjour … ».
+            const nom = String(row.name || '').replace(/\s*-?\s*📞.*$/, '').trim();
+            const mail = buildAccessActivationEmail({ nom, email: issue.email, baseUrl, loginUrl });
             await sendBrandedMail(transporter, { conn, from, to: issue.email, clientEmail: issue.email, type: 'access_activation', source: 'auto', ...mail });
             await conn.execute(`UPDATE ${table} SET extra_info = ? WHERE id = ?`, [JSON.stringify({ ...extra, access_activation_sent_at: new Date(now).toISOString() }), issue.clientId]);
             issue.detail = 'Lien « Activer mon accès » envoyé automatiquement ce matin au client : un clic suffit, rien à faire de votre côté. Si besoin : fiche client → « Vérifier son compte de connexion ».';

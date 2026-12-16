@@ -4,7 +4,7 @@ import { readServerEnv } from './_env.js';
 import { GOOGLE_REVIEW_URL } from '../shared/company.js';
 import { fetchStripeBilling } from './_stripe-billing.js';
 import { reconcilePendingPayment } from './_payment-reconcile.js';
-import { sendBrandedMail } from './_email-kit.js';
+import { sendBrandedMail, escapeHtml } from './_email-kit.js';
 import { deliverEmail } from './_email-core.js';
 import { buildDocumentRequestEmail, buildMailDigestEmail, buildLeadReminderEmail, buildAccountCreatedEmail, buildReviewRequestEmail, buildProcurationDepositReminderEmail } from './_email-templates.js';
 import { procurationDepositReminderDue } from '../shared/procuration.js';
@@ -149,7 +149,8 @@ export async function processDocumentRequests({ conn, transporter, from, baseUrl
             // Le client a déposé un fichier (nom libre : « scan001.pdf ») depuis la demande : relances suspendues,
             // l'admin vérifie et clôture la demande. Avant : « Dernier rappel… » envoyé malgré le dépôt.
             if (request.client_upload_noticed) continue;
-            const uploads = clientUploadsSince(docsRes.rows || [], request.requested_at);
+            // Tant que la 1re demande n'est pas partie, rien n'a été réclamé : pas de « dépôt » à signaler.
+            const uploads = request.initial_pending ? [] : clientUploadsSince(docsRes.rows || [], request.requested_at);
             if (uploads.length > 0) {
                 await save({ client_upload_noticed: now.toISOString() });
                 try {
@@ -158,7 +159,7 @@ export async function processDocumentRequests({ conn, transporter, from, baseUrl
                         conn, from, to: ADMIN_EMAIL, type: 'admin_document_uploaded', source: 'auto',
                         subject: `Document déposé par ${client.name || client.email} — à vérifier`,
                         text: `${client.name || client.email} (${client.email}) a déposé : ${names}.\n\nPièces encore réclamées automatiquement : ${missing.join(', ')}. Les relances sont suspendues : vérifiez le document dans sa fiche puis arrêtez la demande de documents si tout est bon.`,
-                        html: `<p><strong>${client.name || client.email}</strong> (${client.email}) a déposé : <strong>${names}</strong>.</p><p>Pièces encore réclamées automatiquement : ${missing.join(', ')}. Les relances sont <strong>suspendues</strong> : vérifiez le document dans sa fiche, puis arrêtez la demande de documents si tout est bon.</p>`,
+                        html: `<p><strong>${escapeHtml(client.name || client.email)}</strong> (${escapeHtml(client.email)}) a déposé : <strong>${escapeHtml(names)}</strong>.</p><p>Pièces encore réclamées automatiquement : ${escapeHtml(missing.join(', '))}. Les relances sont <strong>suspendues</strong> : vérifiez le document dans sa fiche, puis arrêtez la demande de documents si tout est bon.</p>`,
                     });
                 } catch (err) {
                     console.error('Cron documents: alerte admin non envoyée:', err.message);
@@ -400,6 +401,12 @@ export async function processPendingPayments({ conn, transporter, from, baseUrl,
             // Le client a peut-être payé depuis le début du passage du cron : on ne relance pas quelqu'un qui a déjà payé.
             const latest = await readFreshExtra(conn, client.id, extra);
             if (latest.payment_status !== 'pending' || latest.stripe_subscription_id) continue;
+            // Il s'est inscrit entre-temps par le tunnel (carte enregistrée, en attente de validation) : le relancer
+            // « enregistrez votre carte » le ferait payer une 2e fois par le lien.
+            try {
+                const viaTunnel = await conn.execute("SELECT id FROM demandes WHERE LOWER(email) = ? AND status = 'en_attente' AND extra_info LIKE '%card_saved%' LIMIT 1", [String(client.email || '').trim().toLowerCase()]);
+                if (viaTunnel.rows?.length) continue;
+            } catch { /* table absente : on relance comme avant */ }
             const { subject, text, html } = buildAccountCreatedEmail({
                 nom: client.name,
                 email: client.email,

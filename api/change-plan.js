@@ -1,4 +1,5 @@
 import { getStripe } from './_stripe-client.js';
+import { stripServerSecrets } from './_client-extra.js';
 import { getDbConn } from './_db.js';
 import { requireUser, getOwnership, sendServerError } from './_auth.js';
 import { PLAN_CATALOG, resolvePlanId, planAmountTtc, PRICING_GRID, isCurrentPricing } from '../shared/plans.js';
@@ -89,7 +90,7 @@ export default async function handler(req, res) {
         if (!customerId && alignGrid) {
             // Pas de paiement Stripe (facturation manuelle) : seul le dossier change.
             const merged = await saveGrid(null);
-            return res.status(200).json({ ok: true, plan: catalog.name, planId, stripeUpdated: false, extra_info: merged });
+            return res.status(200).json({ ok: true, plan: catalog.name, planId, stripeUpdated: false, extra_info: stripServerSecrets(merged) });
         }
         if (!customerId) {
             return res.status(404).json({
@@ -114,7 +115,7 @@ export default async function handler(req, res) {
         const sub = (subs.data || []).find((s) => ['active', 'trialing'].includes(s.status));
         if ((!sub || !sub.items?.data?.[0]) && alignGrid) {
             const merged = await saveGrid(customerId);
-            return res.status(200).json({ ok: true, plan: catalog.name, planId, stripeUpdated: false, extra_info: merged });
+            return res.status(200).json({ ok: true, plan: catalog.name, planId, stripeUpdated: false, extra_info: stripServerSecrets(merged) });
         }
         if (!sub || !sub.items?.data?.[0]) {
             return res.status(404).json({
@@ -136,16 +137,29 @@ export default async function handler(req, res) {
             product_data: { name: `Forfait ${catalog.name}` },
         });
 
-        await stripe.subscriptions.update(sub.id, {
-            items: [{ id: item.id, price: price.id }],
-            // Passage au tarif actuel : le nouveau prix s'applique à la prochaine échéance, sans facture de prorata.
-            proration_behavior: alignGrid ? 'none' : 'always_invoice',
-            metadata: {
-                ...(sub.metadata || {}),
-                planId,
-                planName: catalog.name,
-            },
-        });
+        try {
+            await stripe.subscriptions.update(sub.id, {
+                items: [{ id: item.id, price: price.id }],
+                // Passage au tarif actuel : le nouveau prix s'applique à la prochaine échéance, sans facture de prorata.
+                proration_behavior: alignGrid ? 'none' : 'always_invoice',
+                // Montée en gamme : si le complément (prorata) est refusé par la banque, Stripe n'applique PAS le changement
+                // (sinon : nouvelle formule en base, abonnement en impayé, client suspendu pour un simple refus de carte).
+                ...(alignGrid ? {} : { payment_behavior: 'error_if_incomplete' }),
+                metadata: {
+                    ...(sub.metadata || {}),
+                    planId,
+                    planName: catalog.name,
+                },
+            });
+        } catch (err) {
+            if (err?.type === 'StripeCardError' || ['card_declined', 'authentication_required', 'expired_card', 'insufficient_funds'].includes(err?.code)) {
+                return res.status(402).json({
+                    error: 'payment_declined',
+                    message: 'Votre banque a refusé le paiement du complément : votre formule n’a pas changé. Mettez à jour votre carte dans « Moyen de paiement » puis réessayez.',
+                });
+            }
+            throw err;
+        }
 
         // Un changement de formule se fait au tarif en vigueur : le client passe sur la grille actuelle.
         const merged = await saveGrid(customerId);

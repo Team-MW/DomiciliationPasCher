@@ -353,7 +353,7 @@ describe('/inscription : preuve du lien d’email', () => {
     it('vérification du paiement en panne → saisie de l’adresse proposée (pas d’écran figé)', async () => {
         H.handlers.checkPaymentStatus = fail(500, 'down');
         open('?email=a%40b.fr');
-        expect(await screen.findByPlaceholderText(/adresse e-mail de paiement/)).toHaveValue('a@b.fr');
+        expect(await screen.findByPlaceholderText(/adresse e-mail d’inscription/)).toHaveValue('a@b.fr');
     });
 });
 

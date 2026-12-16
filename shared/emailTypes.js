@@ -43,6 +43,7 @@ export const EMAIL_TYPE_INFO = Object.freeze({
     admin_consultation: { label: 'Alerte : demande de consultation', category: 'Interne', source: 'interne' },
     admin_payment_received: { label: 'Alerte : abonnement démarré', category: 'Interne', source: 'interne' },
     admin_payment_problem: { label: 'Alerte : paiement non activé', category: 'Interne', source: 'interne' },
+    admin_card_replaced: { label: 'Alerte : carte remplacée, dossier à valider', category: 'Interne', source: 'interne' },
     admin_health_report: { label: 'Contrôle du site : points à traiter', category: 'Interne', source: 'interne' },
     admin_payment_failures: { label: 'Alerte : récap des impayés', category: 'Interne', source: 'interne' },
     souscription_lead: { label: 'Alerte : prospect (formulaire)', category: 'Interne', source: 'interne' },
